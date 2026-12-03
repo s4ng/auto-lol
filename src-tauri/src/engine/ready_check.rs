@@ -82,7 +82,10 @@ pub fn is_pending(data: &Value) -> bool {
 }
 
 fn str_field(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or("-").to_string()
+    v.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("-")
+        .to_string()
 }
 
 #[cfg(test)]

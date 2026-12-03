@@ -22,7 +22,9 @@ pub struct Discovery {
 
 impl Discovery {
     pub fn new() -> Result<Self, sysinfo::Error> {
-        Ok(Self { sys: System::new()? })
+        Ok(Self {
+            sys: System::new()?,
+        })
     }
 
     /// 클라이언트가 실행 중이면 접속 정보를 반환한다. 블로킹 호출이다.
@@ -146,10 +148,7 @@ mod tests {
             "\"--app-port=54321\"".to_string(),
             "--remoting-auth-token=AbC-123_x".to_string(),
         ];
-        assert_eq!(
-            parse_cmdline(&args),
-            Some((54321, "AbC-123_x".to_string()))
-        );
+        assert_eq!(parse_cmdline(&args), Some((54321, "AbC-123_x".to_string())));
     }
 
     #[test]

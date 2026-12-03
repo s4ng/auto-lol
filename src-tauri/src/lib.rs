@@ -1,3 +1,4 @@
+mod champions;
 mod commands;
 mod config;
 mod engine;
@@ -15,8 +16,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use tokio::sync::mpsc;
 
 use crate::{
-    config::ConfigStore, engine::Engine, recorder::Recorder, state::AppState,
-    window::WindowManager,
+    config::ConfigStore, engine::Engine, recorder::Recorder, state::AppState, window::WindowManager,
 };
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -28,10 +28,12 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
+            commands::get_champions,
             commands::get_config,
             commands::save_config,
             commands::set_toggle,
         ])
+        .register_asynchronous_uri_scheme_protocol(champions::ASSET_SCHEME, champions::handle_asset)
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 window::on_close_requested(window, api);
@@ -45,6 +47,10 @@ pub fn run() {
             let config = store.get();
             let config_rx = store.subscribe();
             app.manage(store);
+            app.manage(champions::ChampionStore::load(
+                &app.path().app_data_dir()?,
+                &app.path().app_cache_dir()?,
+            ));
             app.manage(WindowManager::default());
 
             let state = Arc::new(AppState::new(app.handle().clone()));
@@ -72,7 +78,10 @@ pub fn run() {
     app.run(|_app, event| {
         // 창이 모두 사라져도(경량 모드) 트레이 앱으로 계속 실행한다.
         // 트레이 "종료"의 app.exit(0)은 code가 Some이므로 막지 않는다.
-        if let RunEvent::ExitRequested { code: None, api, .. } = event {
+        if let RunEvent::ExitRequested {
+            code: None, api, ..
+        } = event
+        {
             api.prevent_exit();
         }
     });

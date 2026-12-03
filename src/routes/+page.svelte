@@ -1,69 +1,68 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    getChampions,
     getConfig,
     getSnapshot,
+    onChampions,
     onConfig,
     onLog,
     onStatus,
+    saveConfig,
     setToggle,
+    type Champion,
     type Config,
     type LogLine,
     type Status,
     type Toggle,
   } from "$lib/ipc";
+  import ChampionLists from "$lib/components/ChampionLists.svelte";
+  import Dashboard from "$lib/components/Dashboard.svelte";
+  import Settings from "$lib/components/Settings.svelte";
 
   const MAX_LOGS = 200;
 
+  type Tab = "dashboard" | "champions" | "settings";
+  const TABS: { key: Tab; label: string }[] = [
+    { key: "dashboard", label: "대시보드" },
+    { key: "champions", label: "픽·밴" },
+    { key: "settings", label: "설정" },
+  ];
+
+  let tab = $state<Tab>("dashboard");
   let status = $state<Status>({ connection: { state: "searching" }, phase: null });
   let logs = $state<LogLine[]>([]);
   let config = $state<Config | null>(null);
+  let champions = $state<Champion[]>([]);
   let error = $state<string | null>(null);
 
-  async function toggle(kind: Toggle, on: boolean) {
+  const connLabel = $derived.by(() => {
+    const c = status.connection;
+    if (c.state === "connected") return "연결됨";
+    if (c.state === "connecting") return "연결 중";
+    return "클라이언트 찾는 중";
+  });
+
+  async function run(p: Promise<Config>) {
     try {
-      config = await setToggle(kind, on);
+      config = await p;
       error = null;
     } catch (e) {
       error = String(e);
     }
   }
-
-  const PHASE_LABEL: Record<string, string> = {
-    None: "대기",
-    Lobby: "로비",
-    Matchmaking: "매칭 중",
-    ReadyCheck: "수락 대기",
-    ChampSelect: "챔피언 선택",
-    GameStart: "게임 시작",
-    InProgress: "게임 중",
-    Reconnect: "재접속",
-    WaitingForStats: "결과 대기",
-    PreEndOfGame: "게임 종료",
-    EndOfGame: "게임 종료",
-  };
-
-  const connLabel = $derived.by(() => {
-    const c = status.connection;
-    if (c.state === "connected") return `연결됨 · ${c.port}`;
-    if (c.state === "connecting") return `연결 중 · ${c.port}`;
-    return "클라이언트 찾는 중";
-  });
-
-  const fmtTime = (ts: number) =>
-    new Date(ts).toLocaleTimeString("ko-KR", { hour12: false });
+  const toggle = (kind: Toggle, on: boolean) => run(setToggle(kind, on));
+  const save = (next: Config) => run(saveConfig(next));
 
   onMount(() => {
     const unlisten: Promise<() => void>[] = [];
     // 놓치는 이벤트가 없도록 구독을 먼저 걸고 스냅샷을 받는다.
     unlisten.push(onStatus((s) => (status = s)));
-    unlisten.push(
-      onLog((l) => {
-        logs = [...logs, l].slice(-MAX_LOGS);
-      }),
-    );
+    unlisten.push(onLog((l) => (logs = [...logs, l].slice(-MAX_LOGS))));
     unlisten.push(onConfig((c) => (config = c)));
+    unlisten.push(onChampions((c) => (champions = c)));
     getConfig().then((c) => (config = c));
+    getChampions().then((c) => (champions = c));
     getSnapshot().then((snap) => {
       status = { connection: snap.connection, phase: snap.phase };
       logs = snap.logs;
@@ -74,49 +73,29 @@
 
 <main>
   <header>
-    <h1>auto-lol</h1>
+    <div class="brand">
+      <img src="/favicon.png" alt="" width="24" height="24" />
+      <h1>auto-lol</h1>
+    </div>
+    <nav>
+      {#each TABS as t (t.key)}
+        <button class:on={tab === t.key} onclick={() => (tab = t.key)}>{t.label}</button>
+      {/each}
+    </nav>
     <span class="badge {status.connection.state}">{connLabel}</span>
   </header>
 
-  <section class="card">
-    <div class="label">현재 단계</div>
-    <div class="phase">
-      {status.phase ? (PHASE_LABEL[status.phase] ?? status.phase) : "—"}
-    </div>
-  </section>
+  {#if error}<div class="error">{error}</div>{/if}
 
-  <section class="card toggles">
-    <label>
-      <input
-        type="checkbox"
-        checked={config?.autoAccept.enabled ?? false}
-        disabled={!config}
-        onchange={(e) => toggle("autoAccept", e.currentTarget.checked)}
-      />
-      자동 수락
-    </label>
-    <label>
-      <input
-        type="checkbox"
-        checked={config?.champSelect.enabled ?? false}
-        disabled={!config}
-        onchange={(e) => toggle("champSelect", e.currentTarget.checked)}
-      />
-      자동 픽/밴 <small>(준비 중)</small>
-    </label>
-    {#if error}<div class="error">{error}</div>{/if}
-  </section>
-
-  <section class="card logs">
-    <div class="label">로그</div>
-    <ol>
-      {#each logs.toReversed() as l (l.ts + l.message)}
-        <li class={l.level}><time>{fmtTime(l.ts)}</time>{l.message}</li>
-      {:else}
-        <li class="empty">아직 로그가 없습니다.</li>
-      {/each}
-    </ol>
-  </section>
+  {#if tab === "dashboard"}
+    <Dashboard {status} {logs} {config} ontoggle={toggle} />
+  {:else if !config}
+    <p class="muted">설정을 불러오는 중…</p>
+  {:else if tab === "champions"}
+    <ChampionLists {config} {champions} onsave={save} />
+  {:else}
+    <Settings {config} onsave={save} />
+  {/if}
 </main>
 
 <style>
@@ -129,6 +108,8 @@
     --ok: #3fb950;
     --pending: #d29922;
     --warn: #f0883e;
+    --accent: #c8aa6e;
+    --accent-bg: rgba(200, 170, 110, 0.12);
     color-scheme: dark;
     font-family: "Pretendard", "Malgun Gothic", system-ui, sans-serif;
     font-size: 14px;
@@ -138,22 +119,56 @@
   :global(body) {
     margin: 0;
   }
+  :global(.card) {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  :global(.label) {
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
   main {
     display: flex;
     flex-direction: column;
     gap: 12px;
     height: 100vh;
     box-sizing: border-box;
-    padding: 16px;
+    padding: 14px 16px 16px;
   }
   header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   h1 {
     margin: 0;
-    font-size: 18px;
+    font-size: 17px;
+  }
+  nav {
+    display: flex;
+    gap: 4px;
+    flex: 1;
+  }
+  nav button {
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    padding: 6px 10px;
+    cursor: pointer;
+    font: inherit;
+  }
+  nav button.on {
+    color: var(--text);
+    border-bottom-color: var(--accent);
   }
   .badge {
     padding: 4px 10px;
@@ -170,67 +185,10 @@
     color: var(--pending);
     border-color: var(--pending);
   }
-  .card {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 12px 14px;
-  }
-  .label {
-    color: var(--muted);
-    font-size: 12px;
-    margin-bottom: 6px;
-  }
-  .phase {
-    font-size: 20px;
-    font-weight: 600;
-  }
-  .toggles {
-    display: flex;
-    gap: 20px;
-    align-items: center;
-    flex-wrap: wrap;
-  }
-  .toggles label {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    cursor: pointer;
-  }
-  .toggles small {
-    color: var(--muted);
-  }
   .error {
     color: var(--warn);
-    width: 100%;
   }
-  .logs {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  ol {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 12px;
-  }
-  li {
-    padding: 2px 0;
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-  li.warn {
-    color: var(--warn);
-  }
-  li.empty {
+  .muted {
     color: var(--muted);
-  }
-  time {
-    color: var(--muted);
-    margin-right: 8px;
   }
 </style>

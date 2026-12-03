@@ -124,7 +124,8 @@ impl Config {
         let [a, b] = self.auto_accept.delay_ms;
         let (a, b) = (a.min(8000), b.min(8000));
         self.auto_accept.delay_ms = [a.min(b), a.max(b)];
-        self.champ_select.lock_at_seconds_left = self.champ_select.lock_at_seconds_left.clamp(1, 25);
+        self.champ_select.lock_at_seconds_left =
+            self.champ_select.lock_at_seconds_left.clamp(1, 25);
         self.app.lightweight_after_sec = self.app.lightweight_after_sec.max(-1);
         self
     }

@@ -9,7 +9,7 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::lcu::types::Phase;
+use crate::lcu::{http::LcuHttp, types::Phase};
 
 const MAX_LOGS: usize = 200;
 
@@ -17,6 +17,7 @@ pub mod events {
     pub const STATUS: &str = "status";
     pub const LOG: &str = "log";
     pub const CONFIG: &str = "config";
+    pub const CHAMPIONS: &str = "champions";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,6 +64,8 @@ struct Inner {
 pub struct AppState {
     app: AppHandle,
     inner: RwLock<Inner>,
+    /// 현재 연결의 REST 클라이언트 (아이콘 프로토콜 등 엔진 밖에서 쓰는 용도)
+    lcu: RwLock<Option<LcuHttp>>,
 }
 
 impl AppState {
@@ -76,7 +79,20 @@ impl AppState {
                 },
                 logs: VecDeque::with_capacity(MAX_LOGS),
             }),
+            lcu: RwLock::new(None),
         }
+    }
+
+    pub fn app(&self) -> &AppHandle {
+        &self.app
+    }
+
+    pub fn lcu(&self) -> Option<LcuHttp> {
+        self.lcu.read().unwrap().clone()
+    }
+
+    pub fn set_lcu(&self, http: Option<LcuHttp>) {
+        *self.lcu.write().unwrap() = http;
     }
 
     pub fn status(&self) -> Status {

@@ -4,6 +4,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, State};
 
 use crate::{
+    champions::{Champion, ChampionStore},
     config::{Config, ConfigStore},
     settings,
     state::{AppState, Snapshot},
@@ -12,6 +13,11 @@ use crate::{
 #[tauri::command]
 pub fn get_snapshot(state: State<'_, Arc<AppState>>) -> Snapshot {
     state.snapshot()
+}
+
+#[tauri::command]
+pub fn get_champions(store: State<'_, ChampionStore>) -> Vec<Champion> {
+    store.list()
 }
 
 #[tauri::command]

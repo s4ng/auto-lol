@@ -124,5 +124,8 @@ fn status_text(status: &Status) -> String {
 }
 
 fn tooltip_text(status: &Status) -> String {
-    format!("auto-lol — {}", status_text(status).trim_start_matches(['○', '◐', '●', ' ']))
+    format!(
+        "auto-lol — {}",
+        status_text(status).trim_start_matches(['○', '◐', '●', ' '])
+    )
 }

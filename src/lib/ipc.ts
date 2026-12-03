@@ -84,3 +84,22 @@ export const setToggle = (kind: Toggle, on: boolean) => invoke<Config>("set_togg
 
 export const onConfig = (cb: (c: Config) => void): Promise<UnlistenFn> =>
   listen<Config>("config", (e) => cb(e.payload));
+
+// ---- 챔피언 (src-tauri/src/champions.rs) ----
+
+export interface Champion {
+  id: number;
+  name: string;
+  alias: string;
+}
+
+export const getChampions = () => invoke<Champion[]>("get_champions");
+
+export const onChampions = (cb: (c: Champion[]) => void): Promise<UnlistenFn> =>
+  listen<Champion[]>("champions", (e) => cb(e.payload));
+
+/** 백엔드가 LCU에서 받아 캐시하는 챔피언 아이콘 URL. Windows WebView2는 http://{scheme}.localhost 형식. */
+export const championIconUrl = (id: number): string =>
+  navigator.userAgent.includes("Windows")
+    ? `http://lcu-asset.localhost/champion/${id}`
+    : `lcu-asset://localhost/champion/${id}`;

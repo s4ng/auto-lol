@@ -27,7 +27,10 @@ impl LcuHttp {
             .expect("base64 문자열은 항상 유효한 헤더 값");
         auth.set_sensitive(true);
         headers.insert(header::AUTHORIZATION, auth);
-        headers.insert(header::ACCEPT, header::HeaderValue::from_static("application/json"));
+        headers.insert(
+            header::ACCEPT,
+            header::HeaderValue::from_static("application/json"),
+        );
 
         let client = reqwest::Client::builder()
             .tls_backend_native()
@@ -55,17 +58,40 @@ impl LcuHttp {
         }
     }
 
+    /// 바이너리 GET (아이콘 등).
+    pub async fn get_bytes(&self, path: &str) -> Result<Vec<u8>, LcuError> {
+        let res = self
+            .client
+            .get(format!("{}{}", self.base, path))
+            .send()
+            .await?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(LcuError::Status {
+                status,
+                body: String::new(),
+            });
+        }
+        Ok(res.bytes().await?.to_vec())
+    }
+
     pub async fn post(&self, path: &str, body: Option<&Value>) -> Result<Value, LcuError> {
         self.send(Method::POST, path, body).await
     }
 
-    #[allow(dead_code)] // M4(픽/밴)부터 사용
     pub async fn patch(&self, path: &str, body: &Value) -> Result<Value, LcuError> {
         self.send(Method::PATCH, path, Some(body)).await
     }
 
-    async fn send(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, LcuError> {
-        let mut req = self.client.request(method, format!("{}{}", self.base, path));
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, LcuError> {
+        let mut req = self
+            .client
+            .request(method, format!("{}{}", self.base, path));
         if let Some(b) = body {
             req = req.json(b);
         }

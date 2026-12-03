@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- auto-lol 앱 아이콘: 사각 파란 타일 + 금색 베벨 테두리 + 금색 L (원본 디자인) -->
+  <defs>
+    <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fdf0c0"/>
+      <stop offset="0.3" stop-color="#d8ad4e"/>
+      <stop offset="0.6" stop-color="#8e6521"/>
+      <stop offset="0.85" stop-color="#c99a3e"/>
+      <stop offset="1" stop-color="#f0d488"/>
+    </linearGradient>
+    <linearGradient id="frameInner" x1="1" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#fbe7a8"/>
+      <stop offset="0.5" stop-color="#b38431"/>
+      <stop offset="1" stop-color="#6e4c14"/>
+    </linearGradient>
+    <radialGradient id="bg" cx="42%" cy="34%" r="80%">
+      <stop offset="0" stop-color="#3a93d6"/>
+      <stop offset="0.45" stop-color="#145797"/>
+      <stop offset="1" stop-color="#061c3a"/>
+    </radialGradient>
+    <linearGradient id="letter" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#fff3c8"/>
+      <stop offset="0.38" stop-color="#e3b955"/>
+      <stop offset="0.72" stop-color="#a57726"/>
+      <stop offset="1" stop-color="#eccb76"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 바깥 금색 베벨 테두리 -->
+  <rect x="24" y="24" width="976" height="976" rx="96" fill="url(#frame)"/>
+  <rect x="58" y="58" width="908" height="908" rx="70" fill="#3a2607"/>
+  <rect x="70" y="70" width="884" height="884" rx="62" fill="url(#frameInner)"/>
+  <!-- 파란 바탕 -->
+  <rect x="104" y="104" width="816" height="816" rx="40" fill="url(#bg)"/>
+  <!-- 윗부분 광택 -->
+  <path d="M 104 144 Q 104 104 144 104 H 880 Q 920 104 920 144 V 400 Q 512 330 104 470 Z" fill="url(#gloss)"/>
+
+  <!-- L 그림자 -->
+  <path d="M 330 214 H 572 L 538 254 V 660 H 668 L 726 600 V 812 H 306 L 350 768 V 254 Z"
+        fill="#020a18" opacity="0.6" transform="translate(14 18)"/>
+  <!-- L -->
+  <path d="M 330 214 H 572 L 538 254 V 660 H 668 L 726 600 V 812 H 306 L 350 768 V 254 Z"
+        fill="url(#letter)" stroke="#5c3e0c" stroke-width="12" stroke-linejoin="miter"/>
+  <!-- L 베벨 하이라이트 -->
+  <path d="M 376 254 H 508 V 690 H 376 Z" fill="#fff6d6" opacity="0.2"/>
+  <path d="M 350 768 H 696 V 790 H 330 Z" fill="#fff6d6" opacity="0.18"/>
+</svg>

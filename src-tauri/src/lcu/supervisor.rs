@@ -50,7 +50,10 @@ pub async fn run(state: Arc<AppState>, engine: mpsc::Sender<EngineMsg>) {
             tokio::time::sleep(DISCOVERY_INTERVAL).await;
         };
 
-        state.log_info(format!("클라이언트 발견 (pid {}, port {})", creds.pid, creds.port));
+        state.log_info(format!(
+            "클라이언트 발견 (pid {}, port {})",
+            creds.pid, creds.port
+        ));
         state.set_connection(ConnectionState::Connecting { port: creds.port });
 
         match session(&creds, &state, &engine).await {
