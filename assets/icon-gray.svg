@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- scripts/gray_icon.py가 icon.svg에서 만든 파일. 직접 고치지 않는다. -->
+  <defs>
+    <filter id="gray" color-interpolation-filters="sRGB">
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="0.8" intercept="0.06"/>
+        <feFuncG type="linear" slope="0.8" intercept="0.06"/>
+        <feFuncB type="linear" slope="0.8" intercept="0.06"/>
+      </feComponentTransfer>
+    </filter>
+  </defs>
+  <g filter="url(#gray)">
+  <!-- Auto LoL 앱 아이콘: 금색 사각 타일 + 남색 L (자체 디자인, 평면).
+       롤 클라이언트 아이콘(어두운 바탕에 금색)과 헷갈리지 않도록 바탕을 금색으로 둔다. -->
+  <rect x="32" y="32" width="960" height="960" rx="200" fill="#e3b75c"/>
+  <!-- L: 세로획 윗단과 가로획 끝을 비스듬히 잘라 각을 준다 -->
+  <path d="M 352 240 H 560 L 532 280 V 664 H 680 L 724 620 V 792 H 312 L 352 752 V 280 Z" fill="#13304f"/>
+
+  </g>
+</svg>

@@ -24,16 +24,15 @@
 <style>
   img,
   .fallback {
-    border-radius: 6px;
+    border-radius: 4px;
     flex-shrink: 0;
-    border: 1px solid var(--line);
   }
   .fallback {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--line);
-    color: var(--muted);
+    background: var(--surface-2);
+    color: var(--text-3);
     font-size: 14px;
   }
 </style>

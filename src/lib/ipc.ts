@@ -24,12 +24,24 @@ export type Phase =
   | "TerminatedInError"
   | "Unknown";
 
+export type OutcomeKind = "done" | "skipped" | "manual" | "failed";
+
+/** 자동 픽/밴이 마지막으로 한 일 (src-tauri/src/state.rs Outcome) */
+export interface Outcome {
+  ts: number;
+  kind: OutcomeKind;
+  message: string;
+}
+
 export interface Status {
   connection: ConnectionState;
   phase: Phase | null;
+  lastPick: Outcome | null;
+  lastBan: Outcome | null;
 }
 
 export interface LogLine {
+  seq: number;
   ts: number;
   level: "info" | "warn";
   message: string;
@@ -49,8 +61,6 @@ export const onLog = (cb: (l: LogLine) => void): Promise<UnlistenFn> =>
 
 // ---- 설정 (src-tauri/src/config.rs) ----
 
-export type LockMode = "instant" | "beforeTimeout" | "hoverOnly";
-
 export interface PerPosition {
   top: number[];
   jungle: number[];
@@ -62,25 +72,26 @@ export interface PerPosition {
 
 export interface Config {
   version: number;
-  autoAccept: { enabled: boolean; delayMs: [number, number] };
+  autoAccept: { enabled: boolean };
   champSelect: {
-    enabled: boolean;
+    pickEnabled: boolean;
+    banEnabled: boolean;
     queues: number[];
-    lockMode: LockMode;
-    lockAtSecondsLeft: number;
     hoverDuringPlanning: boolean;
-    protectMyPick: boolean;
     picks: PerPosition;
     bans: PerPosition;
   };
   app: { lightweightAfterSec: number; startMinimized: boolean };
 }
 
-export type Toggle = "autoAccept" | "champSelect";
+export type Toggle = "autoAccept" | "autoPick" | "autoBan";
 
 export const getConfig = () => invoke<Config>("get_config");
 export const saveConfig = (config: Config) => invoke<Config>("save_config", { config });
 export const setToggle = (kind: Toggle, on: boolean) => invoke<Config>("set_toggle", { kind, on });
+/** Windows 시작 프로그램 등록 여부 (설정 파일이 아니라 레지스트리가 기준) */
+export const getAutostart = () => invoke<boolean>("get_autostart");
+export const setAutostart = (on: boolean) => invoke<boolean>("set_autostart", { on });
 
 export const onConfig = (cb: (c: Config) => void): Promise<UnlistenFn> =>
   listen<Config>("config", (e) => cb(e.payload));

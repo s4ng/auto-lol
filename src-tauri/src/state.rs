@@ -9,7 +9,10 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::lcu::{http::LcuHttp, types::Phase};
+use crate::lcu::{
+    http::LcuHttp,
+    types::{ActionKind, Phase},
+};
 
 const MAX_LOGS: usize = 200;
 
@@ -37,16 +40,42 @@ pub enum LogLevel {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LogLine {
+    /// 앱 실행 동안 늘어나기만 하는 번호 (프론트 목록 키)
+    pub seq: u64,
     /// Unix epoch 밀리초
     pub ts: u64,
     pub level: LogLevel,
     pub message: String,
 }
 
+/// 자동 픽/밴이 마지막으로 한 일. 창을 열었을 때 "왜 안 됐지?"에 답하는 용도.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OutcomeKind {
+    /// 확정함
+    Done,
+    /// 조건이 맞지 않아 건너뜀 (큐, 후보 없음)
+    Skipped,
+    /// 사용자가 직접 골라 멈춤
+    Manual,
+    /// 요청 실패
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Outcome {
+    pub ts: u64,
+    pub kind: OutcomeKind,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Status {
     pub connection: ConnectionState,
     pub phase: Option<Phase>,
+    pub last_pick: Option<Outcome>,
+    pub last_ban: Option<Outcome>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +88,7 @@ pub struct Snapshot {
 struct Inner {
     status: Status,
     logs: VecDeque<LogLine>,
+    next_seq: u64,
 }
 
 pub struct AppState {
@@ -76,8 +106,11 @@ impl AppState {
                 status: Status {
                     connection: ConnectionState::Searching,
                     phase: None,
+                    last_pick: None,
+                    last_ban: None,
                 },
                 logs: VecDeque::with_capacity(MAX_LOGS),
+                next_seq: 0,
             }),
             lcu: RwLock::new(None),
         }
@@ -130,6 +163,23 @@ impl AppState {
         });
     }
 
+    /// 자동 픽이나 밴의 마지막 결과를 기록한다.
+    pub fn set_outcome(&self, target: ActionKind, kind: OutcomeKind, message: impl Into<String>) {
+        let outcome = Outcome {
+            ts: now_ms(),
+            kind,
+            message: message.into(),
+        };
+        self.update_status(|s| {
+            match target {
+                ActionKind::Pick => s.last_pick = Some(outcome),
+                ActionKind::Ban => s.last_ban = Some(outcome),
+                ActionKind::Other => return false,
+            }
+            true
+        });
+    }
+
     pub fn log_info(&self, message: impl Into<String>) {
         self.log(LogLevel::Info, message.into());
     }
@@ -143,18 +193,21 @@ impl AppState {
             LogLevel::Info => tracing::info!("{message}"),
             LogLevel::Warn => tracing::warn!("{message}"),
         }
-        let line = LogLine {
-            ts: now_ms(),
-            level,
-            message,
-        };
-        {
+        let line = {
             let mut inner = self.inner.write().unwrap();
+            let line = LogLine {
+                seq: inner.next_seq,
+                ts: now_ms(),
+                level,
+                message,
+            };
+            inner.next_seq += 1;
             if inner.logs.len() == MAX_LOGS {
                 inner.logs.pop_front();
             }
             inner.logs.push_back(line.clone());
-        }
+            line
+        };
         // 창이 없으면(경량 모드) 수신자가 없을 뿐 오류가 아니다.
         let _ = self.app.emit(events::LOG, line);
     }

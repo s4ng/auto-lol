@@ -3,15 +3,13 @@
 //! 세션 이벤트마다 전체 상태를 다시 보고 실행할 [`Command`] 목록을 돌려준다.
 //! REST 호출은 엔진이 하므로 여기서는 I/O가 없고, 기록된 세션으로 재생 테스트할 수 있다.
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::collections::{HashMap, HashSet};
 
 use super::candidate::{self, Board};
 use crate::{
-    config::{ChampSelect as Cfg, LockMode},
-    lcu::types::{Action, ActionKind, Session},
+    config::ChampSelect as Cfg,
+    lcu::types::{Action, ActionKind, Session, queue_label},
+    state::OutcomeKind,
 };
 
 /// 같은 액션에서 연속 실패하면 그 액션은 포기한다(무한 재시도 방지).
@@ -19,7 +17,7 @@ const MAX_FAILURES: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// 선택만 하고 확정하지 않음
+    /// 선택만 하고 확정하지 않음 (준비 단계의 픽 의사 표시)
     Hover {
         action_id: i64,
         kind: ActionKind,
@@ -31,12 +29,12 @@ pub enum Command {
         kind: ActionKind,
         champion_id: i32,
     },
-    /// `delay` 후 [`ChampSelect::on_lock_due`] 호출 요청
-    ScheduleLock {
-        action_id: i64,
-        delay: Duration,
+    /// 로그에 남기고, `targets`(픽/밴)의 마지막 결과로도 기록한다.
+    Report {
+        targets: Vec<ActionKind>,
+        kind: OutcomeKind,
+        text: String,
     },
-    Note(String),
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +45,6 @@ struct Memo {
     last_set: Option<i32>,
     manual: bool,
     lock_requested: bool,
-    lock_scheduled: bool,
     no_candidate_noted: bool,
     failures: u8,
 }
@@ -62,8 +59,6 @@ pub struct Lists {
 #[derive(Default)]
 pub struct ChampSelect {
     memos: HashMap<i64, Memo>,
-    /// 예약된 락인 타이머의 유효성 확인용
-    generation: u64,
     queue_noted: Option<i32>,
 }
 
@@ -72,11 +67,6 @@ impl ChampSelect {
     pub fn reset(&mut self) {
         self.memos.clear();
         self.queue_noted = None;
-        self.generation += 1;
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     /// REST 요청이 실패했을 때.
@@ -88,18 +78,31 @@ impl ChampSelect {
     }
 
     fn eligible(s: &Session, cfg: &Cfg) -> bool {
-        cfg.enabled && !s.is_custom_game && cfg.queues.contains(&s.queue_id)
+        cfg.any_enabled() && !s.is_custom_game && cfg.queues.contains(&s.queue_id)
     }
 
     pub fn on_session(&mut self, s: &Session, cfg: &Cfg, lists: &Lists) -> Vec<Command> {
         let mut out = Vec::new();
-        if cfg.enabled && !cfg.queues.contains(&s.queue_id) && self.queue_noted != Some(s.queue_id)
+        if cfg.any_enabled()
+            && !cfg.queues.contains(&s.queue_id)
+            && self.queue_noted != Some(s.queue_id)
         {
             self.queue_noted = Some(s.queue_id);
-            out.push(Command::Note(format!(
-                "대상 큐가 아니어서 자동 픽/밴 안 함 (queueId {})",
-                s.queue_id
-            )));
+            let targets = [
+                (cfg.pick_enabled, ActionKind::Pick),
+                (cfg.ban_enabled, ActionKind::Ban),
+            ]
+            .into_iter()
+            .filter_map(|(on, k)| on.then_some(k))
+            .collect();
+            out.push(Command::Report {
+                targets,
+                kind: OutcomeKind::Skipped,
+                text: format!(
+                    "{}은(는) 적용할 게임이 아니라 건너뛰었습니다",
+                    queue_label(s.queue_id)
+                ),
+            });
         }
         if !Self::eligible(s, cfg) {
             return out;
@@ -114,67 +117,23 @@ impl ChampSelect {
             }
             match (a.kind, a.is_in_progress, phase) {
                 // 동시 밴 큐는 PLANNING에도 ban이 진행 중으로 나온다 → BAN_PICK에서만
-                (ActionKind::Ban, true, "BAN_PICK") => {
-                    let c = candidate::ban(
-                        s,
-                        &board,
-                        cfg,
-                        lists.pickable.as_ref(),
-                        lists.bannable.as_ref(),
-                    );
-                    self.act(a, c, s, cfg, &mut out);
+                (ActionKind::Ban, true, "BAN_PICK") if cfg.ban_enabled => {
+                    let c = candidate::ban(s, &board, cfg, lists.bannable.as_ref());
+                    self.act(a, c, &mut out);
                 }
-                (ActionKind::Pick, false, "PLANNING") if cfg.hover_during_planning => {
+                (ActionKind::Pick, false, "PLANNING")
+                    if cfg.pick_enabled && cfg.hover_during_planning =>
+                {
                     if let Some(c) = candidate::pick(s, &board, cfg, lists.pickable.as_ref()) {
                         self.hover(a, c, &mut out);
                     }
                 }
-                (ActionKind::Pick, true, "BAN_PICK") => {
+                (ActionKind::Pick, true, "BAN_PICK") if cfg.pick_enabled => {
                     let c = candidate::pick(s, &board, cfg, lists.pickable.as_ref());
-                    self.act(a, c, s, cfg, &mut out);
+                    self.act(a, c, &mut out);
                 }
                 _ => {}
             }
-        }
-        out
-    }
-
-    /// 예약된 락인 시간이 되었을 때. 최신 세션으로 후보를 다시 고른다.
-    pub fn on_lock_due(
-        &mut self,
-        action_id: i64,
-        s: &Session,
-        cfg: &Cfg,
-        lists: &Lists,
-    ) -> Vec<Command> {
-        let mut out = Vec::new();
-        if !Self::eligible(s, cfg) {
-            return out;
-        }
-        let Some(a) = s
-            .my_open_actions()
-            .find(|a| a.id == action_id && a.is_in_progress)
-        else {
-            return out; // 이미 끝났거나 내 액션이 아니게 됨(순서 교환)
-        };
-        if !self.check_memo(a, &mut out) {
-            return out;
-        }
-        let board = Board::from_session(s);
-        let c = match a.kind {
-            ActionKind::Ban => candidate::ban(
-                s,
-                &board,
-                cfg,
-                lists.pickable.as_ref(),
-                lists.bannable.as_ref(),
-            ),
-            ActionKind::Pick => candidate::pick(s, &board, cfg, lists.pickable.as_ref()),
-            ActionKind::Other => None,
-        };
-        match c {
-            Some(c) => self.lock(a, c, &mut out),
-            None => self.note_no_candidate(a, &mut out),
         }
         out
     }
@@ -187,38 +146,25 @@ impl ChampSelect {
         }
         if a.champion_id > 0 && !m.history.contains(&a.champion_id) {
             m.manual = true;
-            out.push(Command::Note(format!(
-                "직접 {} 선택 감지 → 이 {} 자동화 중단",
-                kind_label(a.kind),
-                kind_label(a.kind)
-            )));
+            out.push(Command::Report {
+                targets: vec![a.kind],
+                kind: OutcomeKind::Manual,
+                text: format!(
+                    "직접 {}을 골라서 자동 {}을 멈췄습니다",
+                    kind_label(a.kind),
+                    kind_label(a.kind)
+                ),
+            });
             return false;
         }
         true
     }
 
-    fn act(&mut self, a: &Action, c: Option<i32>, s: &Session, cfg: &Cfg, out: &mut Vec<Command>) {
-        let Some(c) = c else {
-            self.note_no_candidate(a, out);
-            return;
-        };
-        match cfg.lock_mode {
-            LockMode::Instant => self.lock(a, c, out),
-            LockMode::HoverOnly => self.hover(a, c, out),
-            LockMode::BeforeTimeout => {
-                self.hover(a, c, out);
-                let m = self.memos.entry(a.id).or_default();
-                if !m.lock_scheduled {
-                    m.lock_scheduled = true;
-                    let left = s.timer.adjusted_time_left_in_phase;
-                    let lead = i64::from(cfg.lock_at_seconds_left) * 1000;
-                    let delay = Duration::from_millis((left - lead).max(0) as u64);
-                    out.push(Command::ScheduleLock {
-                        action_id: a.id,
-                        delay,
-                    });
-                }
-            }
+    /// 내 차례: 후보를 바로 확정한다.
+    fn act(&mut self, a: &Action, c: Option<i32>, out: &mut Vec<Command>) {
+        match c {
+            Some(c) => self.lock(a, c, out),
+            None => self.note_no_candidate(a, out),
         }
     }
 
@@ -252,10 +198,14 @@ impl ChampSelect {
         let m = self.memos.entry(a.id).or_default();
         if !m.no_candidate_noted {
             m.no_candidate_noted = true;
-            out.push(Command::Note(format!(
-                "{} 후보가 없음 (목록이 비었거나 모두 사용 불가)",
-                kind_label(a.kind)
-            )));
+            out.push(Command::Report {
+                targets: vec![a.kind],
+                kind: OutcomeKind::Skipped,
+                text: format!(
+                    "{}할 챔피언이 없어 건너뛰었습니다 (목록이 비었거나 모두 이미 선택·밴됨)",
+                    kind_label(a.kind)
+                ),
+            });
         }
     }
 }
@@ -286,26 +236,36 @@ mod tests {
             .collect()
     }
 
-    fn cfg(mode: LockMode) -> Cfg {
+    fn cfg() -> Cfg {
         let mut c = Cfg::default();
-        c.enabled = true;
-        c.lock_mode = mode;
+        c.pick_enabled = true;
+        c.ban_enabled = true;
         c.picks.top = vec![68, 122];
         c.bans.default = vec![157, 238];
         c
     }
 
-    fn replay(mode: LockMode) -> Vec<(String, Command)> {
+    fn replay(c: &Cfg) -> Vec<(String, Command)> {
         let mut cs = ChampSelect::default();
-        let c = cfg(mode);
         let lists = Lists::default();
         sessions()
             .iter()
             .flat_map(|s| {
                 let phase = s.timer.phase.clone();
-                cs.on_session(s, &c, &lists)
+                cs.on_session(s, c, &lists)
                     .into_iter()
                     .map(move |cmd| (phase.clone(), cmd))
+            })
+            .collect()
+    }
+
+    fn locks(cmds: &[(String, Command)], kind: ActionKind) -> Vec<i64> {
+        cmds.iter()
+            .filter_map(|(_, c)| match c {
+                Command::Lock {
+                    kind: k, action_id, ..
+                } if *k == kind => Some(*action_id),
+                _ => None,
             })
             .collect()
     }
@@ -321,7 +281,7 @@ mod tests {
 
     #[test]
     fn instant_replay() {
-        let cmds = replay(LockMode::Instant);
+        let cmds = replay(&cfg());
 
         // PLANNING: 픽 의사 표시만, 밴은 하지 않는다 (ban이 isInProgress여도)
         let planning: Vec<_> = cmds
@@ -374,68 +334,57 @@ mod tests {
     }
 
     #[test]
-    fn before_timeout_schedules_once_per_action() {
-        let cmds = replay(LockMode::BeforeTimeout);
-        let scheduled: Vec<_> = cmds
-            .iter()
-            .filter_map(|(_, c)| match c {
-                Command::ScheduleLock { action_id, delay } => Some((*action_id, *delay)),
-                _ => None,
-            })
-            .collect();
-        // 밴(7)과 교환 후 픽(12) 각각 한 번씩
-        assert_eq!(
-            scheduled.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            vec![7, 12]
-        );
-        // 밴: BAN_PICK 시작 25초 - 5초 = 20초 후
-        assert_eq!(scheduled[0].1, Duration::from_millis(20_000));
-        assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Lock { .. })));
+    fn pick_only_and_ban_only() {
+        let mut c = cfg();
+        c.ban_enabled = false;
+        let cmds = replay(&c);
+        assert!(locks(&cmds, ActionKind::Ban).is_empty());
+        assert_eq!(locks(&cmds, ActionKind::Pick), vec![12]);
+
+        let mut c = cfg();
+        c.pick_enabled = false;
+        let cmds = replay(&c);
+        assert_eq!(locks(&cmds, ActionKind::Ban), vec![7]);
+        assert!(locks(&cmds, ActionKind::Pick).is_empty());
+        // 픽이 꺼져 있으면 준비 단계 의사 표시도 하지 않는다
+        assert!(!cmds.iter().any(|(_, c)| matches!(c, Command::Hover { .. })));
     }
 
     #[test]
     fn manual_choice_stops_automation() {
-        // 기록에서 사용자가 직접 밴(83)했다 → 우리가 호버한 157과 다르므로 개입으로 판단
-        let cmds = replay(LockMode::HoverOnly);
+        // 밴 차례에 사용자가 이미 다른 챔피언(83)을 골라 둔 상태
+        let mut s = sessions()
+            .into_iter()
+            .find(|s| s.timer.phase == "BAN_PICK")
+            .unwrap();
+        for a in s.actions.iter_mut().flatten().filter(|a| a.id == 7) {
+            a.champion_id = 83;
+        }
+        let mut cs = ChampSelect::default();
+        let cmds = cs.on_session(&s, &cfg(), &Lists::default());
         assert!(
             cmds.iter()
-                .any(|(_, c)| matches!(c, Command::Note(n) if n.contains("직접 밴")))
+                .any(|c| matches!(c, Command::Report { kind: OutcomeKind::Manual, text, .. } if text.contains("직접 밴")))
         );
-    }
-
-    #[test]
-    fn lock_due_reselects_and_locks() {
-        let all = sessions();
-        let s = all.iter().find(|s| s.timer.phase == "BAN_PICK").unwrap();
-        let mut cs = ChampSelect::default();
-        let c = cfg(LockMode::BeforeTimeout);
-        let lists = Lists::default();
-        cs.on_session(s, &c, &lists);
-        let cmds = cs.on_lock_due(7, s, &c, &lists);
-        assert_eq!(
-            cmds,
-            vec![Command::Lock {
-                action_id: 7,
-                kind: ActionKind::Ban,
-                champion_id: 157
-            }]
-        );
-        // 두 번 확정하지 않는다
-        assert!(cs.on_lock_due(7, s, &c, &lists).is_empty());
+        assert!(!cmds.iter().any(|c| matches!(c, Command::Lock { .. })));
     }
 
     #[test]
     fn disabled_or_wrong_queue_does_nothing() {
         let s = &sessions()[5];
         let mut cs = ChampSelect::default();
-        let mut c = cfg(LockMode::Instant);
-        c.enabled = false;
+        let mut c = cfg();
+        c.pick_enabled = false;
+        c.ban_enabled = false;
         assert!(cs.on_session(s, &c, &Lists::default()).is_empty());
 
-        c.enabled = true;
+        c.pick_enabled = true;
         c.queues = vec![420];
         let cmds = cs.on_session(s, &c, &Lists::default());
-        assert!(matches!(cmds.as_slice(), [Command::Note(_)]));
+        assert!(matches!(
+            cmds.as_slice(),
+            [Command::Report { kind: OutcomeKind::Skipped, targets, .. }] if targets == &vec![ActionKind::Pick]
+        ));
         // 안내는 한 번만
         assert!(cs.on_session(s, &c, &Lists::default()).is_empty());
     }
@@ -445,7 +394,7 @@ mod tests {
         let all = sessions();
         let s = all.iter().find(|s| s.timer.phase == "BAN_PICK").unwrap();
         let mut cs = ChampSelect::default();
-        let c = cfg(LockMode::Instant);
+        let c = cfg();
         let lists = Lists::default();
         for _ in 0..MAX_FAILURES {
             let cmds = cs.on_session(s, &c, &lists);

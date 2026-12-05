@@ -27,7 +27,8 @@ pub async fn run(state: Arc<AppState>, engine: mpsc::Sender<EngineMsg>) {
     let mut discovery = match Discovery::new() {
         Ok(d) => Some(d),
         Err(e) => {
-            state.log_warn(format!("프로세스 조회를 초기화할 수 없음: {e}"));
+            tracing::error!("프로세스 조회를 초기화할 수 없음: {e}");
+            state.log_warn("롤 클라이언트를 찾지 못하는 상태입니다. 앱을 다시 켜 주세요");
             return;
         }
     };
@@ -50,15 +51,15 @@ pub async fn run(state: Arc<AppState>, engine: mpsc::Sender<EngineMsg>) {
             tokio::time::sleep(DISCOVERY_INTERVAL).await;
         };
 
-        state.log_info(format!(
-            "클라이언트 발견 (pid {}, port {})",
-            creds.pid, creds.port
-        ));
+        tracing::info!("클라이언트 발견 (pid {}, port {})", creds.pid, creds.port);
         state.set_connection(ConnectionState::Connecting { port: creds.port });
 
         match session(&creds, &state, &engine).await {
-            Ok(()) => state.log_info("클라이언트 연결 종료"),
-            Err(e) => state.log_warn(format!("연결 실패: {e:#}")),
+            Ok(()) => state.log_info("롤 클라이언트가 종료되어 연결이 끊겼습니다"),
+            Err(e) => {
+                tracing::warn!("연결 실패: {e:#}");
+                state.log_warn("롤 클라이언트에 연결하지 못했습니다. 잠시 뒤 다시 시도합니다");
+            }
         }
         let _ = engine.send(EngineMsg::Disconnected).await;
         tokio::time::sleep(RECONNECT_BACKOFF).await;
@@ -77,7 +78,7 @@ async fn session(
     ws.subscribe(TOPICS).await?;
 
     state.set_connection(ConnectionState::Connected { port: creds.port });
-    state.log_info("LCU 연결됨");
+    state.log_info("롤 클라이언트에 연결했습니다");
     engine
         .send(EngineMsg::Connected(http))
         .await

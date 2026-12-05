@@ -42,6 +42,31 @@ pub fn phase_label(p: Phase) -> &'static str {
     }
 }
 
+/// 큐 ID의 사용자용 이름.
+pub fn queue_label(id: i32) -> String {
+    match id {
+        400 => "일반 (드래프트)".into(),
+        420 => "솔로 랭크".into(),
+        430 => "일반 (블라인드)".into(),
+        440 => "자유 랭크".into(),
+        450 => "칼바람 나락".into(),
+        490 => "빠른 대전".into(),
+        1700 => "아레나".into(),
+        _ => format!("다른 게임 모드 ({id})"),
+    }
+}
+
+/// 챔프 선택 타이머 단계의 사용자용 이름.
+pub fn timer_phase_label(p: &str) -> &str {
+    match p {
+        "PLANNING" => "준비",
+        "BAN_PICK" => "밴·픽",
+        "FINALIZATION" => "마무리",
+        "GAME_STARTING" => "게임 시작 대기",
+        other => other,
+    }
+}
+
 /// WAMP 이벤트(`[8, topic, payload]`)의 payload.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

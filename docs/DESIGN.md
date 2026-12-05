@@ -28,7 +28,7 @@ LCU(League Client Update) API로 **매칭 자동 수락**과 **챔피언 선택 
 | 직렬화 | `serde`, `serde_json` |
 | 프로세스 탐지 | `sysinfo` |
 | TLS | `native-tls` (Schannel, Riot 루트 CA가 SHA-1이라 rustls 불가) |
-| 난수(수락 딜레이) | `fastrand` |
+| 알림(연결 토스트) | `tauri-plugin-notification` |
 | 로깅 | `tracing`, `tracing-subscriber`, `tracing-appender`(파일 로그) |
 | 에러 | `thiserror`, `anyhow` |
 | Tauri 플러그인 | `tauri-plugin-single-instance` (중복 실행 방지) |
@@ -145,7 +145,7 @@ None/Lobby ─► Matchmaking ─► ReadyCheck ─► ChampSelect ─► GameSt
 on Phase(ReadyCheck) or ReadyCheck(d):
   if !config.autoAccept.enabled → return
   if d.state == InProgress && d.playerResponse == None && !scheduled:
-      schedule Timer(Accept) after random(delayMin..delayMax)
+      schedule Timer(Accept) after 1.5초 (고정)
 on Timer(Accept):
   d = GET ready-check            // 대기 중 취소/수동 수락 확인
   if still InProgress && None → POST accept
@@ -183,11 +183,9 @@ on Session(s):
 
 **act(action, champ)**
 
-| lockMode | 동작 |
-|---|---|
-| `instant` | PATCH(champ) → complete |
-| `beforeTimeout` | 즉시 PATCH(호버), `adjustedTimeLeftInPhase - lockAtSecondsLeft` 후 `Timer(Lock(actionId))` → 발화 시 세션 재조회·후보 재계산 후 complete |
-| `hoverOnly` | PATCH만 |
+차례가 오면 바로 `PATCH {championId, completed: true}`로 확정한다. (2026-12에 확정 방식 선택(직전 확정/선택만)을 없애고 즉시 확정만 남겼다.)
+
+- 픽은 `champSelect.pickEnabled`, 밴은 `champSelect.banEnabled`가 켜져 있을 때만 한다. 준비 단계 의사 표시는 픽 쪽 설정이다.
 
 - 같은 champ로 이미 호버 중이면 PATCH 생략(이벤트 폭주 방지)
 - 후보가 바뀌면(누가 먼저 픽함) 다시 PATCH
@@ -195,7 +193,7 @@ on Session(s):
 ### 4.4 사용자 개입 감지
 
 - 엔진이 마지막으로 설정한 championId를 action별로 기록
-- 세션의 해당 action championId가 0도 아니고 기록값과도 다르면 → **사용자가 직접 바꾼 것**으로 보고 그 action은 자동화 중단, 예약 타이머 취소
+- 세션의 해당 action championId가 0도 아니고 기록값과도 다르면 → **사용자가 직접 바꾼 것**으로 보고 그 action은 자동화 중단
 - 트레이/GUI에 "수동 전환됨" 표시
 
 ### 4.5 후보 선택 (`candidate.rs`, 순수 함수)
@@ -211,7 +209,6 @@ fn ban_champ (s: &Session, pos: Position, cfg: &Config, bannable: &HashSet<i32>)
 | 아군/적군이 이미 픽 확정 | ✓ | ✓ |
 | `pickable`/`bannable` 목록에 없음 | ✓ | ✓ |
 | 아군이 호버 중 (`championPickIntent`, 진행 중 pick action) | ✓ | ✓ |
-| 내 픽 1순위 후보 (`protectMyPick` 옵션) | | ✓ |
 
 - 목록 순서: `picks[pos]` → 비면 `picks.default`
 - 후보 없음 → 아무것도 하지 않고 GUI/로그에 알림
@@ -228,15 +225,13 @@ fn ban_champ (s: &Session, pos: Position, cfg: &Config, bannable: &HashSet<i32>)
 
 ```jsonc
 {
-  "version": 1,
-  "autoAccept": { "enabled": true, "delayMs": [500, 2000] },
+  "version": 2,                            // 1 → 2: champSelect.enabled를 pickEnabled/banEnabled로 나눔 (읽을 때 자동 이전)
+  "autoAccept": { "enabled": true },       // 수락 대기 1.5초 고정
   "champSelect": {
-    "enabled": true,
+    "pickEnabled": true,
+    "banEnabled": true,
     "queues": [400, 420, 430, 440, 490],   // 일반(드래프트/블라인드), 솔랭, 자랭, 빠른 대전
-    "lockMode": "beforeTimeout",           // instant | beforeTimeout | hoverOnly
-    "lockAtSecondsLeft": 5,
     "hoverDuringPlanning": true,
-    "protectMyPick": true,
     "picks": { "top": [86, 122], "jungle": [64], "middle": [103], "bottom": [222], "utility": [412], "default": [103] },
     "bans":  { "default": [157, 238] }
   },
@@ -286,7 +281,8 @@ fn ban_champ (s: &Session, pos: Position, cfg: &Config, bannable: &HashSet<i32>)
 ● 연결됨 · 챔피언 선택 중        (비활성 라벨, 상태 표시)
 ───────────
 ✓ 자동 수락
-✓ 자동 픽/밴
+✓ 자동 픽
+✓ 자동 밴
 ───────────
 열기
 종료

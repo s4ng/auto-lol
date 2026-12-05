@@ -1,3 +1,4 @@
+mod autostart;
 mod champions;
 mod commands;
 mod config;
@@ -26,12 +27,15 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::show_main(app);
         }))
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::get_champions,
             commands::get_config,
             commands::save_config,
             commands::set_toggle,
+            commands::get_autostart,
+            commands::set_autostart,
         ])
         .register_asynchronous_uri_scheme_protocol(champions::ASSET_SCHEME, champions::handle_asset)
         .on_window_event(|window, event| {
@@ -57,7 +61,8 @@ pub fn run() {
             app.manage(state.clone());
 
             tray::create(app.handle(), &config, &state.status())?;
-            if !config.app.start_minimized {
+            // 시작 프로그램으로 켜졌으면 창 없이 트레이로만 시작한다.
+            if !config.app.start_minimized && !autostart::launched_at_login() {
                 window::create_main(app.handle())?;
             }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "auto-lol",
-  "version": "0.1.0",
+  "productName": "Auto LoL",
+  "version": "1.0.0",
   "identifier": "com.autolol.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -13,12 +13,14 @@
     "windows": [
       {
         "label": "main",
-        "title": "auto-lol",
+        "title": "Auto LoL",
         "width": 900,
         "height": 640,
         "minWidth": 720,
         "minHeight": 480,
-        "create": false
+        "create": false,
+        "backgroundColor": "#202020",
+        "theme": "Dark"
       }
     ],
     "security": {
@@ -27,13 +29,27 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
-  }
+    ],
+    "publisher": "s4ng",
+    "shortDescription": "LoL 매칭 자동 수락, 자동 픽·밴",
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh",
+        "languages": [
+          "Korean"
+        ],
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "mainBinaryName": "auto-lol"
 }

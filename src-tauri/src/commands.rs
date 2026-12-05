@@ -4,6 +4,7 @@ use serde::Deserialize;
 use tauri::{AppHandle, State};
 
 use crate::{
+    autostart,
     champions::{Champion, ChampionStore},
     config::{Config, ConfigStore},
     settings,
@@ -36,15 +37,31 @@ pub fn save_config(app: AppHandle, config: Config) -> Result<Config, String> {
 #[serde(rename_all = "camelCase")]
 pub enum Toggle {
     AutoAccept,
-    ChampSelect,
+    AutoPick,
+    AutoBan,
 }
 
 #[tauri::command]
 pub fn set_toggle(app: AppHandle, kind: Toggle, on: bool) -> Result<Config, String> {
     settings::update_config(&app, |c| match kind {
         Toggle::AutoAccept => c.auto_accept.enabled = on,
-        Toggle::ChampSelect => c.champ_select.enabled = on,
+        Toggle::AutoPick => c.champ_select.pick_enabled = on,
+        Toggle::AutoBan => c.champ_select.ban_enabled = on,
     })
     .map(|c| (*c).clone())
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_autostart() -> bool {
+    autostart::is_enabled()
+}
+
+#[tauri::command]
+pub fn set_autostart(on: bool) -> Result<bool, String> {
+    autostart::set(on).map_err(|e| {
+        tracing::warn!("시작 프로그램 등록 변경 실패: {e}");
+        e.to_string()
+    })?;
+    Ok(autostart::is_enabled())
 }

@@ -11,7 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -26,29 +26,27 @@ pub struct Config {
 #[serde(rename_all = "camelCase", default)]
 pub struct AutoAccept {
     pub enabled: bool,
-    /// 수락 전 대기 시간 범위 [최소, 최대] (ms)
-    pub delay_ms: [u64; 2],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LockMode {
-    Instant,
-    BeforeTimeout,
-    HoverOnly,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChampSelect {
-    pub enabled: bool,
+    pub pick_enabled: bool,
+    pub ban_enabled: bool,
     pub queues: Vec<i32>,
-    pub lock_mode: LockMode,
-    pub lock_at_seconds_left: u32,
     pub hover_during_planning: bool,
-    pub protect_my_pick: bool,
     pub picks: PerPosition,
     pub bans: PerPosition,
+    /// 버전 1의 `enabled`(픽/밴 공통). 읽을 때만 쓰고 `normalized`에서 두 값으로 옮긴다.
+    #[serde(rename = "enabled", skip_serializing)]
+    pub legacy_enabled: Option<bool>,
+}
+
+impl ChampSelect {
+    /// 자동 픽이나 자동 밴 중 하나라도 켜져 있는지.
+    pub fn any_enabled(&self) -> bool {
+        self.pick_enabled || self.ban_enabled
+    }
 }
 
 /// 포지션별 챔피언 ID 우선순위 목록.
@@ -84,10 +82,7 @@ impl Default for Config {
 
 impl Default for AutoAccept {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            delay_ms: [500, 2000],
-        }
+        Self { enabled: true }
     }
 }
 
@@ -95,15 +90,14 @@ impl Default for ChampSelect {
     fn default() -> Self {
         Self {
             // 픽/밴 목록을 비운 채로 켜 두면 아무 일도 하지 않으므로 기본값은 꺼짐
-            enabled: false,
+            pick_enabled: false,
+            ban_enabled: false,
             // 일반(드래프트), 솔랭, 일반(블라인드), 자랭, 빠른 대전
             queues: vec![400, 420, 430, 440, 490],
-            lock_mode: LockMode::BeforeTimeout,
-            lock_at_seconds_left: 5,
             hover_during_planning: true,
-            protect_my_pick: true,
             picks: PerPosition::default(),
             bans: PerPosition::default(),
+            legacy_enabled: None,
         }
     }
 }
@@ -118,14 +112,13 @@ impl Default for AppSettings {
 }
 
 impl Config {
-    /// 범위를 벗어난 값을 보정한다.
+    /// 옛 버전 값을 옮기고 범위를 벗어난 값을 보정한다.
     pub fn normalized(mut self) -> Self {
         self.version = CONFIG_VERSION;
-        let [a, b] = self.auto_accept.delay_ms;
-        let (a, b) = (a.min(8000), b.min(8000));
-        self.auto_accept.delay_ms = [a.min(b), a.max(b)];
-        self.champ_select.lock_at_seconds_left =
-            self.champ_select.lock_at_seconds_left.clamp(1, 25);
+        if let Some(on) = self.champ_select.legacy_enabled.take() {
+            self.champ_select.pick_enabled = on;
+            self.champ_select.ban_enabled = on;
+        }
         self.app.lightweight_after_sec = self.app.lightweight_after_sec.max(-1);
         self
     }
@@ -204,26 +197,33 @@ mod tests {
     fn partial_json_uses_defaults() {
         let c: Config = serde_json::from_str(r#"{"autoAccept":{"enabled":false}}"#).unwrap();
         assert!(!c.auto_accept.enabled);
-        assert_eq!(c.auto_accept.delay_ms, [500, 2000]);
+        assert!(!c.champ_select.pick_enabled);
         assert_eq!(c.app.lightweight_after_sec, 300);
+    }
+
+    #[test]
+    fn migrates_v1_champ_select_enabled() {
+        let v1 = r#"{"version":1,"autoAccept":{"enabled":true,"delayMs":[500,2000]},
+            "champSelect":{"enabled":true,"lockMode":"instant","protectMyPick":true}}"#;
+        let c = serde_json::from_str::<Config>(v1).unwrap().normalized();
+        assert!(c.champ_select.pick_enabled && c.champ_select.ban_enabled);
+        assert_eq!(c.version, CONFIG_VERSION);
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json["champSelect"].get("enabled").is_none());
+        assert!(json["autoAccept"].get("delayMs").is_none());
     }
 
     #[test]
     fn normalizes_ranges() {
         let mut c = Config::default();
-        c.auto_accept.delay_ms = [3000, 100];
-        c.champ_select.lock_at_seconds_left = 0;
         c.app.lightweight_after_sec = -50;
-        let c = c.normalized();
-        assert_eq!(c.auto_accept.delay_ms, [100, 3000]);
-        assert_eq!(c.champ_select.lock_at_seconds_left, 1);
-        assert_eq!(c.app.lightweight_after_sec, -1);
+        assert_eq!(c.normalized().app.lightweight_after_sec, -1);
     }
 
     #[test]
     fn roundtrip_camel_case() {
         let json = serde_json::to_value(Config::default()).unwrap();
-        assert!(json["champSelect"]["lockMode"] == "beforeTimeout");
+        assert!(json["champSelect"]["pickEnabled"] == false);
         assert!(json["app"]["lightweightAfterSec"] == 300);
     }
 }

@@ -89,23 +89,12 @@ pub fn pick(s: &Session, board: &Board, cfg: &Cfg, pickable: Option<&HashSet<i32
         .find(|&c| !board.taken(c) && !board.ally_pick_hovers.contains(&c) && allowed(pickable, c))
 }
 
-pub fn ban(
-    s: &Session,
-    board: &Board,
-    cfg: &Cfg,
-    pickable: Option<&HashSet<i32>>,
-    bannable: Option<&HashSet<i32>>,
-) -> Option<i32> {
+pub fn ban(s: &Session, board: &Board, cfg: &Cfg, bannable: Option<&HashSet<i32>>) -> Option<i32> {
     let position = s.me().map(|m| m.assigned_position.as_str()).unwrap_or("");
-    let protected = cfg
-        .protect_my_pick
-        .then(|| pick(s, board, cfg, pickable))
-        .flatten();
     priority(&cfg.bans, position).into_iter().find(|&c| {
         !board.taken(c)
             && !board.ally_pick_hovers.contains(&c)
             && !board.ally_ban_hovers.contains(&c)
-            && Some(c) != protected
             && allowed(bannable, c)
     })
 }
@@ -218,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn ban_protects_my_pick_and_ally_hovers() {
+    fn ban_skips_ally_hovers() {
         let s = session(
             vec![
                 action(5, 5, ActionKind::Ban, 40, false), // 아군이 40 밴 호버 중
@@ -226,14 +215,13 @@ mod tests {
             ],
             vec![member(7, 0, 0, "top"), member(8, 0, 41, "jungle")],
         );
-        // 밴 목록: 50(내 픽 1순위) → 40(아군 밴 호버) → 41(아군 픽 의사) → 42
-        let c = cfg(&[50], &[], &[50, 40, 41, 42]);
+        // 밴 목록: 40(아군 밴 호버) → 41(아군 픽 의사) → 42
+        let c = cfg(&[50], &[], &[40, 41, 42]);
         let b = Board::from_session(&s);
-        assert_eq!(ban(&s, &b, &c, None, None), Some(42));
-
-        let mut c2 = c.clone();
-        c2.protect_my_pick = false;
-        assert_eq!(ban(&s, &b, &c2, None, None), Some(50));
+        assert_eq!(ban(&s, &b, &c, None), Some(42));
+        // 내 픽 목록에 있는 챔피언도 밴 목록에 있으면 밴한다
+        let c = cfg(&[50], &[], &[50, 42]);
+        assert_eq!(ban(&s, &b, &c, None), Some(50));
     }
 
     #[test]

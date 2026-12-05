@@ -1,5 +1,8 @@
 <script lang="ts">
-  import type { Config, LogLine, Status, Toggle } from "$lib/ipc";
+  import type { Config, LogLine, Outcome, Status, Toggle } from "$lib/ipc";
+  import { clock } from "$lib/lol";
+  import Icon, { type IconName } from "./Icon.svelte";
+  import Switch from "./Switch.svelte";
 
   let {
     status,
@@ -14,7 +17,7 @@
   } = $props();
 
   const PHASE_LABEL: Record<string, string> = {
-    None: "대기",
+    None: "대기 중",
     Lobby: "로비",
     Matchmaking: "매칭 중",
     ReadyCheck: "수락 대기",
@@ -26,106 +29,288 @@
     PreEndOfGame: "게임 종료",
     EndOfGame: "게임 종료",
   };
+  const RECENT_LOGS = 5;
 
-  const pickCount = $derived(
-    config
-      ? Object.values(config.champSelect.picks).reduce((n, l) => n + l.length, 0)
-      : 0,
+  const headline = $derived.by(() => {
+    const c = status.connection.state;
+    if (c === "searching") return "롤 클라이언트를 기다리는 중";
+    if (c === "connecting") return "롤 클라이언트에 연결하는 중";
+    return status.phase ? (PHASE_LABEL[status.phase] ?? status.phase) : "대기 중";
+  });
+  const subline = $derived(
+    status.connection.state === "searching"
+      ? "롤 클라이언트를 켜면 자동으로 연결됩니다."
+      : null,
   );
 
-  const fmtTime = (ts: number) => new Date(ts).toLocaleTimeString("ko-KR", { hour12: false });
+  const cs = $derived(config?.champSelect);
+  const noQueue = $derived(!!cs && cs.queues.length === 0);
+
+  type Row = {
+    kind: Toggle;
+    icon: IconName;
+    title: string;
+    on: boolean;
+    outcome: Outcome | null;
+    warning: string | null;
+  };
+  const rows = $derived.by((): Row[] => {
+    if (!config || !cs) return [];
+    const queueWarn = noQueue
+      ? "적용할 게임이 하나도 없어 동작하지 않습니다. 설정에서 게임 종류를 고르세요."
+      : null;
+    return [
+      {
+        kind: "autoAccept",
+        icon: "accept",
+        title: "자동 수락",
+        on: config.autoAccept.enabled,
+        outcome: null,
+        warning: null,
+      },
+      {
+        kind: "autoPick",
+        icon: "pick",
+        title: "자동 픽",
+        on: cs.pickEnabled,
+        outcome: status.lastPick,
+        warning: cs.pickEnabled
+          ? queueWarn
+          : null,
+      },
+      {
+        kind: "autoBan",
+        icon: "ban",
+        title: "자동 밴",
+        on: cs.banEnabled,
+        outcome: status.lastBan,
+        warning: cs.banEnabled
+          ? queueWarn
+          : null,
+      },
+    ];
+  });
+
+  const OUTCOME_LABEL: Record<Outcome["kind"], string> = {
+    done: "완료",
+    skipped: "건너뜀",
+    manual: "직접 선택",
+    failed: "실패",
+  };
+
+  let showAll = $state(false);
+  const shownLogs = $derived(showAll ? logs.toReversed() : logs.slice(-RECENT_LOGS).toReversed());
 </script>
 
-<section class="card">
-  <div class="label">현재 단계</div>
-  <div class="phase">
-    {status.phase ? (PHASE_LABEL[status.phase] ?? status.phase) : "—"}
-  </div>
+<div class="dash">
+<section class="status">
+  <div class="headline">{headline}</div>
+  {#if subline}<div class="subline">{subline}</div>{/if}
 </section>
 
-<section class="card toggles">
-  <label>
-    <input
-      type="checkbox"
-      checked={config?.autoAccept.enabled ?? false}
-      disabled={!config}
-      onchange={(e) => ontoggle("autoAccept", e.currentTarget.checked)}
-    />
-    자동 수락
-  </label>
-  <label>
-    <input
-      type="checkbox"
-      checked={config?.champSelect.enabled ?? false}
-      disabled={!config}
-      onchange={(e) => ontoggle("champSelect", e.currentTarget.checked)}
-    />
-    자동 픽/밴
-  </label>
-  {#if config?.champSelect.enabled && pickCount === 0}
-    <span class="hint">픽 목록이 비어 있습니다. 픽·밴 탭에서 챔피언을 추가하세요.</span>
+<h2>자동화</h2>
+<div class="panel">
+  {#each rows as r (r.kind)}
+    <div class="auto" class:off={!r.on}>
+      <span class="lead" class:ban={r.kind === "autoBan"}><Icon name={r.icon} size={20} /></span>
+      <div class="text">
+        <div class="title">{r.title}</div>
+        {#if r.on && r.warning}
+          <div class="note warn"><Icon name="warn" size={14} />{r.warning}</div>
+        {:else if r.on && r.outcome}
+          <div class="note {r.outcome.kind}">
+            <span class="tag">{OUTCOME_LABEL[r.outcome.kind]}</span>
+            <span>{r.outcome.message}</span>
+            <time>{clock(r.outcome.ts)}</time>
+          </div>
+        {/if}
+      </div>
+      <Switch label={r.title} checked={r.on} onchange={(on) => ontoggle(r.kind, on)} />
+    </div>
+  {:else}
+    <div class="auto"><div class="text desc">설정을 불러오는 중…</div></div>
+  {/each}
+</div>
+
+<div class="log-head">
+  <h2>기록</h2>
+  {#if logs.length > RECENT_LOGS}
+    <button class="link" onclick={() => (showAll = !showAll)} aria-expanded={showAll}>
+      {showAll ? "최근 것만 보기" : `모두 보기 (${logs.length})`}
+    </button>
   {/if}
-</section>
-
-<section class="card logs">
-  <div class="label">로그</div>
-  <ol>
-    {#each logs.toReversed() as l (l.ts + l.message)}
-      <li class={l.level}><time>{fmtTime(l.ts)}</time>{l.message}</li>
-    {:else}
-      <li class="empty">아직 로그가 없습니다.</li>
-    {/each}
-  </ol>
-</section>
+</div>
+<ol class="logs" class:all={showAll}>
+  {#each shownLogs as l (l.seq)}
+    <li class={l.level}>
+      <time>{clock(l.ts)}</time>
+      {#if l.level === "warn"}<span class="tag">주의</span>{/if}
+      <span class="msg">{l.message}</span>
+    </li>
+  {:else}
+    <li class="empty">아직 기록이 없습니다.</li>
+  {/each}
+</ol>
+</div>
 
 <style>
-  .phase {
+  /* 부모(.body)가 flex 열이라 내용이 줄어들지 않도록 블록으로 감싼다 */
+  .dash {
+    flex-shrink: 0;
+  }
+  .headline {
     font-size: 20px;
+    line-height: 28px;
     font-weight: 600;
   }
-  .toggles {
-    display: flex;
-    gap: 20px;
-    align-items: center;
-    flex-wrap: wrap;
+  .subline {
+    color: var(--text-2);
+    margin-top: 2px;
   }
-  .toggles label {
+  h2 {
+    margin-top: 24px;
+  }
+  .log-head h2 {
+    margin: 0;
+  }
+
+  /* 자동화: 한 패널 안에 구분선으로 나눈 세 줄 */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--stroke);
+    border-radius: 8px;
+  }
+  .auto {
     display: flex;
-    gap: 6px;
     align-items: center;
+    gap: 16px;
+    padding: 14px 20px 14px 16px;
+  }
+  .auto + .auto {
+    border-top: 1px solid var(--stroke);
+  }
+  .lead {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .lead.ban {
+    background: var(--ban-soft);
+    color: var(--ban);
+  }
+  .auto.off .lead {
+    background: var(--hover);
+    color: var(--text-3);
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+  }
+  .title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .desc {
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 16px;
+    margin-top: 2px;
+  }
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-2);
+  }
+  .note time {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .note.warn {
+    color: var(--caution);
+  }
+  .tag {
+    flex-shrink: 0;
+    padding: 0 5px;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    font-size: 11px;
+    line-height: 15px;
+  }
+  .note.done .tag {
+    color: var(--success);
+  }
+  .note.skipped .tag,
+  .note.manual .tag {
+    color: var(--caution);
+  }
+  .note.failed .tag {
+    color: var(--critical);
+  }
+
+  .log-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin: 24px 0 8px;
+  }
+
+  /* 기록 */
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    font-size: 12px;
     cursor: pointer;
   }
-  .hint {
-    color: var(--pending);
-    font-size: 12px;
+  .link:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .logs {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  ol {
     list-style: none;
     margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    font-family: ui-monospace, Consolas, monospace;
+    padding: 8px 0;
+    background: var(--surface);
+    border: 1px solid var(--stroke);
+    border-radius: 8px;
     font-size: 12px;
+    line-height: 18px;
+  }
+  .logs.all {
+    max-height: 240px;
+    overflow-y: auto;
   }
   li {
-    padding: 2px 0;
-    white-space: pre-wrap;
-    word-break: break-all;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 2px 16px;
   }
-  li.warn {
-    color: var(--warn);
+  li .msg {
+    color: var(--text-2);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  li.warn .msg,
+  li.warn .tag {
+    color: var(--critical);
   }
   li.empty {
-    color: var(--muted);
+    color: var(--text-3);
   }
-  time {
-    color: var(--muted);
-    margin-right: 8px;
+  li time {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
   }
 </style>
