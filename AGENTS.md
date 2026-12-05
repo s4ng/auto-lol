@@ -125,7 +125,7 @@ fixture: `src-tauri/tests/fixtures/flex_440_draft_swap.jsonl`(픽 순서 교환 
 
 ## 릴리스
 
-- `pnpm tauri build`로 Windows용 NSIS 설치 파일(`src-tauri/target/release/bundle/nsis/Auto LoL_<버전>_x64-setup.exe`)만 만든다. 사용자별 설치라 관리자 권한이 필요 없다.
+- `pnpm tauri build`로 Windows용 NSIS 설치 파일(`src-tauri/target/release/bundle/nsis/Auto LoL_<버전>_x64-setup.exe`)만 만든다. 모든 사용자용 설치(`perMachine`)라 기본 경로는 `C:\Program Files\Auto LoL`이고 설치할 때 관리자 권한(UAC)을 묻는다. 시작 프로그램 등록은 설치를 실행한 사용자의 HKCU에 한다.
 - 버전은 `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` 세 곳을 함께 올린다.
 - 설치 프로그램 훅(`src-tauri/windows/hooks.nsh`)이 설치 끝에 "Windows 시작 시 자동 실행" 여부를 묻는다. 레지스트리 값 이름과 인자는 `autostart.rs`와 같아야 한다. 설정 탭의 같은 스위치로 나중에 바꿀 수 있다.
 - 실행 파일 이름은 `mainBinaryName`으로 `auto-lol.exe`에 고정했다(제품 이름은 "Auto LoL").

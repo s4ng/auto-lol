@@ -47,7 +47,7 @@
         "languages": [
           "Korean"
         ],
-        "installMode": "currentUser"
+        "installMode": "perMachine"
       }
     }
   },

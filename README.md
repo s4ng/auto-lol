@@ -16,7 +16,7 @@ League of Legends 클라이언트(LCU API)를 이용해 **매칭을 자동으로
 
 ## 설치
 
-1. [Releases](https://github.com/s4ng/auto-lol/releases/latest)에서 `Auto LoL_<버전>_x64-setup.exe`를 받아 실행합니다. Windows 10/11 전용이며 관리자 권한은 필요 없습니다.
+1. [Releases](https://github.com/s4ng/auto-lol/releases/latest)에서 `Auto.LoL_<버전>_x64-setup.exe`를 받아 실행합니다. Windows 10/11 전용입니다. `C:\Program Files\Auto LoL`에 설치되므로 설치할 때 관리자 권한을 묻습니다.
 2. 설치 마지막에 **Windows를 시작할 때 자동으로 실행할지** 묻습니다. 켜 두면 컴퓨터를 켤 때 창 없이 트레이에서 시작합니다. 나중에 설정 탭의 "Windows 시작 시 실행"에서 바꿀 수 있습니다.
 3. 서명하지 않은 설치 파일이라 Windows SmartScreen 경고가 뜰 수 있습니다. "추가 정보" → "실행"을 누르면 설치됩니다.
 
