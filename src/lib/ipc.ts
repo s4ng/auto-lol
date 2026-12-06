@@ -33,9 +33,14 @@ export interface Outcome {
   message: string;
 }
 
+/** 챔프 선택 안에서 지금 하는 일 (src-tauri/src/state.rs ChampStage) */
+export type ChampStage = "ban" | "pick";
+
 export interface Status {
   connection: ConnectionState;
   phase: Phase | null;
+  /** 챔프 선택 중일 때만 값이 있다 */
+  champStage: ChampStage | null;
   lastPick: Outcome | null;
   lastBan: Outcome | null;
 }

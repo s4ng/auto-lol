@@ -6,20 +6,20 @@
 
 LoL 클라이언트의 비공식 로컬 API(LCU)로 **매칭 자동 수락**과 **챔프 선택 자동 픽/밴**을 하는 Windows 트레이 앱. Tauri 2(Rust 백엔드) + SvelteKit(Svelte 5, 정적 빌드).
 
-## 현재 상태 (2026-12-05 기준)
+## 현재 상태 (2026-12-07 기준, 1.0.1)
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | M1 | 클라이언트 탐지, REST/WebSocket 연결·재연결, 이벤트 기록 | ✅ 실전 확인 |
 | M2 | 트레이, 경량 모드(창 닫으면 WebView 해제) | ✅ 실전 확인 (WebView2 약 346MB → 0) |
 | M3 | 자동 수락 | ✅ 실전 확인 (매칭 후 약 1초에 수락) |
-| M4·M5 | 자동 픽/밴: 즉시 확정, 준비 단계 의사 표시, 사용자 개입 감지, 큐 필터, 닷지 초기화, 셀 교환 대응 | 픽·의사 표시·개입 감지 ✅ 실전 확인. 밴은 bannable `[-1]` 버그 수정 후 **재확인 필요** |
+| M4·M5 | 자동 픽/밴: 1.5초 뒤 확정, 준비 단계 의사 표시, 사용자 개입 감지, 큐 필터, 닷지 초기화, 셀 교환 대응 | 픽·의사 표시·개입 감지 ✅ 실전 확인. 밴은 bannable `[-1]` 버그 수정 후 **재확인 필요** |
 | M6 | 픽·밴 편집(초성 검색, 드래그 정렬), 설정 화면, 챔피언 아이콘 | ✅ UI 자동화로 확인 |
 
 ### 다음에 할 일 (우선순위 순)
 
 1. **자동 밴 실전 재확인.** 2026-12-05 첫 판에서 bannable 목록이 `[-1]`이라 밴을 건너뛰었다(수정함). 밴 목록을 채우고 다시 돌려 "밴 확정" 로그와 클라이언트 결과를 본다. 연결 알림(토스트)도 눈으로 확인한다.
-2. 대시보드에 챔프 선택 요약(내 포지션, 예정 픽/밴, 수동 전환 여부)을 표시한다. 설계 §7의 `champ-select` 이벤트로, 아직 구현하지 않았다.
+2. 대시보드에 챔프 선택 요약(내 포지션, 예정 픽/밴, 수동 전환 여부)을 표시한다. 지금은 "진행 상황" 카드(클라이언트 연결 → 매칭 → 밴 → 픽 → 게임 시작)만 있다. 단계는 `Status.champStage`(`engine/champ_select.rs`의 `stage`)로 알린다. 진행 상황 카드가 실제 게임에서 단계대로 넘어가는지도 아직 확인하지 않았다.
 3. 엔진 실행부 테스트. `LcuHttp`를 트레이트로 추상화하고 mock으로 "세션 시퀀스 → 호출된 REST" 검증(설계 §9). 지금은 결정 로직(`champ_select.rs`)만 테스트한다.
 4. 미검증 엣지 케이스:
    - 블라인드 픽(430)
@@ -32,13 +32,13 @@ LoL 클라이언트의 비공식 로컬 API(LCU)로 **매칭 자동 수락**과 
 
 ```sh
 pnpm install
-pnpm tauri dev                    # 개발 실행. Vite 포트는 5180 (아래 "주의" 참고)
+pnpm tauri dev                    # 개발 실행. Vite 포트는 15180 (아래 "주의" 참고)
 cd src-tauri && cargo test        # Rust 단위 + fixture 재생 테스트
 pnpm check                        # 프론트 타입 검사 (svelte-check)
 cd src-tauri && cargo fmt         # 커밋 전 포맷
 ```
 
-- 디버그 빌드 exe(`src-tauri/target/debug/auto-lol.exe`)는 화면을 Vite 개발 서버(`http://localhost:5180`)에서 받는다. exe만 따로 띄울 때는 `pnpm dev`를 먼저 켜 둔다.
+- 디버그 빌드 exe(`src-tauri/target/debug/auto-lol.exe`)는 화면을 Vite 개발 서버(`http://localhost:15180`)에서 받는다. exe만 따로 띄울 때는 `pnpm dev`를 먼저 켜 둔다.
 - 사용자가 게임 중이면 `cargo build -j 2`처럼 코어 수를 제한한다. `tauri dev`의 파일 감시는 저장할 때마다 다시 빌드하므로 `--no-watch`를 고려한다.
 - 실행 중인 exe가 파일을 잠그므로 다시 빌드하기 전에 `taskkill //F //IM auto-lol.exe`로 끈다. 앱은 연결이 끊기면 다시 붙으므로 게임에는 영향이 없다.
 
@@ -90,7 +90,7 @@ src/
 - 켜고 끄는 설정은 `Switch`, 설정 한 줄은 `SettingRow`로 만든다. 대시보드의 핵심 세 기능은 한 패널 안의 줄로 묶어 부가 설정과 모양을 다르게 한다.
 - 아이콘은 `Icon.svelte`의 자체 SVG만 쓴다(포지션 아이콘도 자체 디자인). 유니코드 기호·이모지를 아이콘 대신 쓰지 않는다. 그라데이션, 광택, 발광 효과, 상자 한쪽 면에만 긋는 색 막대도 쓰지 않는다.
 - 사용자에게 보이는 로그(`log_info`/`log_warn`)에는 LCU, pid, 포트, 파일 경로, 영문 enum을 넣지 않는다. 진단 정보는 `tracing`으로 파일 로그에만 남긴다. 자동 픽/밴 결과는 `AppState::set_outcome`으로 남겨 대시보드에 "지난 결과"로 보인다.
-- 디자인 점검은 Impeccable 플러그인(`/impeccable critique`, `polish`)을 쓴다. 기록은 `.impeccable/critique/`에 남는다. WebView2 화면 검사는 앱을 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"`로 띄운 뒤 `impeccable detect --cdp 9222 --target 5180`으로 한다.
+- 디자인 점검은 Impeccable 플러그인(`/impeccable critique`, `polish`)을 쓴다. 기록은 `.impeccable/critique/`에 남는다. WebView2 화면 검사는 앱을 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1"`로 띄운 뒤 `impeccable detect --cdp 9222 --target 15180`으로 한다.
 
 ## LCU 실측 사실 (문서와 다르거나 직관과 다른 것)
 
@@ -112,7 +112,7 @@ fixture: `src-tauri/tests/fixtures/flex_440_draft_swap.jsonl`(픽 순서 교환 
 
 ## 환경 주의 (이 개발 PC)
 
-- **포트 1340–1439는 Windows(Hyper-V 또는 WinNAT)가 예약해 두었다.** 템플릿 기본 포트 1420 대신 5180을 쓴다(`vite.config.js`, `tauri.conf.json`).
+- **동적 포트 범위가 1024–15000이라 Windows(Hyper-V 또는 WinNAT)가 이 안의 포트를 부팅마다 다르게 예약한다.** 1420, 5180이 차례로 막혔다(`listen EACCES`). 그래서 범위 밖인 15180을 쓴다(`vite.config.js`, `tauri.conf.json`). 확인: `netsh interface ipv4 show excludedportrange protocol=tcp`.
 - 롤 설치 경로는 `E:\Riot Games\League of Legends`라서 기본 경로(C:)가 아니다. 탐지 로직은 경로를 하드코딩하지 않는다.
 - Git: `core.autocrlf=true` 환경이다. `.gitattributes`에서 `eol=lf`로 고정했다.
 
@@ -130,6 +130,16 @@ fixture: `src-tauri/tests/fixtures/flex_440_draft_swap.jsonl`(픽 순서 교환 
 - 설치 프로그램 훅(`src-tauri/windows/hooks.nsh`)이 설치 끝에 "Windows 시작 시 자동 실행" 여부를 묻는다. 레지스트리 값 이름과 인자는 `autostart.rs`와 같아야 한다. 설정 탭의 같은 스위치로 나중에 바꿀 수 있다.
 - 실행 파일 이름은 `mainBinaryName`으로 `auto-lol.exe`에 고정했다(제품 이름은 "Auto LoL").
 - GitHub 릴리스: `gh release create v<버전> "<설치 파일>" --title ... --notes ...`
+
+### 릴리스 순서
+
+빌드 스크립트는 따로 두지 않는다. 아래 순서를 그대로 따른다.
+
+1. 버전을 올린다. `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` 세 곳을 같은 값으로 바꾼다. `Cargo.lock`은 `cargo check`로 갱신된다. 세 값이 같은지 `grep -n '"version"\|^version' package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml`로 확인한다. 설정 탭의 "정보" 카드는 `tauri.conf.json` 버전을 읽으므로 따로 고칠 것이 없다.
+2. 검사: `cd src-tauri && cargo fmt && cargo test`, `pnpm check`.
+3. 커밋하고 `main`에 푸시한다. 태그는 4~5단계에서 `gh release create`가 이 커밋에 붙인다.
+4. 실행 중인 앱을 끈다(`taskkill //F //IM auto-lol.exe`). 그다음 `pnpm tauri build`로 빌드한다. 게임 중이면 `pnpm tauri build -- -j 2`처럼 코어 수를 제한한다.
+5. `gh release create v<버전> "src-tauri/target/release/bundle/nsis/Auto LoL_<버전>_x64-setup.exe" --title "Auto LoL <버전>" --notes-file <노트>`로 만든다. 릴리스 노트는 한국어로 쓴다. 이전 릴리스(`gh release view v<이전 버전>`)와 같은 형식(설치, 바뀐 점, 알려진 사항)을 따른다. GitHub에서는 파일 이름의 공백이 `.`으로 바뀐다(`Auto.LoL_<버전>_x64-setup.exe`). 노트에 파일 이름을 적을 때는 이 이름을 쓴다.
 
 ## 파일 위치 (런타임)
 

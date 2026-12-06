@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Auto LoL",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "identifier": "com.autolol.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
-    "devUrl": "http://localhost:5180",
+    "devUrl": "http://localhost:15180",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../build"
   },

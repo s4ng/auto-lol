@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { getVersion } from "@tauri-apps/api/app";
   import { getAutostart, setAutostart, type Config } from "$lib/ipc";
   import { QUEUES } from "$lib/lol";
   import SettingRow from "./SettingRow.svelte";
@@ -25,8 +26,10 @@
 
   let autostart = $state<boolean | null>(null);
   let autostartError = $state(false);
+  let version = $state<string | null>(null);
   onMount(() => {
     getAutostart().then((on) => (autostart = on));
+    getVersion().then((v) => (version = v));
   });
   async function toggleAutostart(on: boolean) {
     try {
@@ -122,6 +125,13 @@
   </SettingRow>
 </div>
 
+<h2>정보</h2>
+<div class="stack">
+  <SettingRow title="Auto LoL">
+    {#if version}<span class="version">버전 {version}</span>{/if}
+  </SettingRow>
+</div>
+
 <style>
   .queues {
     display: grid;
@@ -138,6 +148,10 @@
     width: 16px;
     height: 16px;
     margin: 0;
+  }
+  .version {
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
   }
   select {
     min-width: 120px;

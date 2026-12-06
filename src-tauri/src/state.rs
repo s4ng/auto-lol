@@ -62,6 +62,16 @@ pub enum OutcomeKind {
     Failed,
 }
 
+/// 챔프 선택 안에서 지금 하는 일 (대시보드 진행 표시용).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChampStage {
+    /// 준비 단계와 밴 단계
+    Ban,
+    /// 밴이 모두 끝난 뒤 픽부터 게임 시작 전까지
+    Pick,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Outcome {
     pub ts: u64,
@@ -74,6 +84,8 @@ pub struct Outcome {
 pub struct Status {
     pub connection: ConnectionState,
     pub phase: Option<Phase>,
+    /// 챔프 선택 중일 때만 값이 있다
+    pub champ_stage: Option<ChampStage>,
     pub last_pick: Option<Outcome>,
     pub last_ban: Option<Outcome>,
 }
@@ -106,6 +118,7 @@ impl AppState {
                 status: Status {
                     connection: ConnectionState::Searching,
                     phase: None,
+                    champ_stage: None,
                     last_pick: None,
                     last_ban: None,
                 },
@@ -148,6 +161,7 @@ impl AppState {
             s.connection = connection;
             if !matches!(connection, ConnectionState::Connected { .. }) {
                 s.phase = None;
+                s.champ_stage = None;
             }
             true
         });
@@ -159,6 +173,16 @@ impl AppState {
                 return false;
             }
             s.phase = phase;
+            true
+        });
+    }
+
+    pub fn set_champ_stage(&self, stage: Option<ChampStage>) {
+        self.update_status(|s| {
+            if s.champ_stage == stage {
+                return false;
+            }
+            s.champ_stage = stage;
             true
         });
     }

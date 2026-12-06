@@ -29,6 +29,7 @@
   let status = $state<Status>({
     connection: { state: "searching" },
     phase: null,
+    champStage: null,
     lastPick: null,
     lastBan: null,
   });

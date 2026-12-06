@@ -3,6 +3,8 @@
   // 포지션 아이콘은 롤 공식 아이콘이 아닌 미니맵 모양을 본뜬 자체 디자인이다.
   export type IconName =
     | "accept"
+    | "check"
+    | "spinner"
     | "pick"
     | "ban"
     | "warn"
@@ -37,6 +39,11 @@
   {#if name === "accept"}
     <circle cx="8" cy="8" r="6.25" />
     <path d="M5.3 8.2l1.8 1.8 3.6-3.8" />
+  {:else if name === "check"}
+    <path d="M3.5 8.4l3 3 6-6.6" stroke-width="2" />
+  {:else if name === "spinner"}
+    <!-- 3/4 원호. 회전은 쓰는 쪽에서 준다 -->
+    <path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5" stroke-width="2" />
   {:else if name === "pick"}
     <circle cx="8" cy="5.6" r="2.6" />
     <path d="M3.2 13.6c.7-2.5 2.6-3.8 4.8-3.8s4.1 1.3 4.8 3.8" />

@@ -29,7 +29,6 @@
     PreEndOfGame: "게임 종료",
     EndOfGame: "게임 종료",
   };
-  const RECENT_LOGS = 5;
 
   const headline = $derived.by(() => {
     const c = status.connection.state;
@@ -98,8 +97,35 @@
     failed: "실패",
   };
 
-  let showAll = $state(false);
-  const shownLogs = $derived(showAll ? logs.toReversed() : logs.slice(-RECENT_LOGS).toReversed());
+  // 진행 상황: 지난 단계는 초록, 지금 진행 중인 단계는 노랑(스피너), 아직인 단계는 회색.
+  const STEPS = ["클라이언트 연결", "매칭", "밴", "픽", "게임 시작"];
+  type StepState = "done" | "active" | "todo";
+  /** 끝난 단계 수와 진행 중인 단계 번호(없으면 -1) */
+  const progress = $derived.by((): { done: number; active: number } => {
+    const c = status.connection.state;
+    if (c === "searching") return { done: 0, active: -1 };
+    if (c === "connecting") return { done: 0, active: 0 };
+    switch (status.phase) {
+      case "Matchmaking":
+      case "CheckedIntoTournament":
+      case "ReadyCheck":
+        return { done: 1, active: 1 };
+      case "ChampSelect":
+        return status.champStage === "pick" ? { done: 3, active: 3 } : { done: 2, active: 2 };
+      case "GameStart":
+      case "InProgress":
+      case "Reconnect":
+        return { done: 4, active: 4 };
+      default:
+        // 연결만 된 상태(로비, 게임 종료 등): 진행 중인 단계 없음
+        return { done: 1, active: -1 };
+    }
+  });
+  const stepState = (i: number): StepState =>
+    i === progress.active ? "active" : i < progress.done ? "done" : "todo";
+
+  let showLogs = $state(false);
+  const shownLogs = $derived(logs.toReversed());
 </script>
 
 <div class="dash">
@@ -132,15 +158,32 @@
   {/each}
 </div>
 
-<div class="log-head">
-  <h2>기록</h2>
-  {#if logs.length > RECENT_LOGS}
-    <button class="link" onclick={() => (showAll = !showAll)} aria-expanded={showAll}>
-      {showAll ? "최근 것만 보기" : `모두 보기 (${logs.length})`}
-    </button>
-  {/if}
+<div class="section-head">
+  <h2>진행 상황</h2>
+  <button class="link" onclick={() => (showLogs = !showLogs)} aria-expanded={showLogs}>
+    {showLogs ? "로그 숨기기" : "로그 보기"}
+  </button>
 </div>
-<ol class="logs" class:all={showAll}>
+<div class="panel progress">
+  <ol class="steps" aria-label="진행 상황">
+    {#each STEPS as label, i (label)}
+      {@const st = stepState(i)}
+      <li class="step {st}" aria-current={st === "active" ? "step" : undefined}>
+        <span class="dot">
+          {#if st === "done"}
+            <Icon name="check" size={12} />
+          {:else if st === "active"}
+            <span class="spin"><Icon name="spinner" size={12} /></span>
+          {/if}
+        </span>
+        <span class="label">{label}<span class="sr">{st === "done" ? " (완료)" : st === "active" ? " (진행 중)" : ""}</span></span>
+      </li>
+    {/each}
+  </ol>
+</div>
+
+{#if showLogs}
+<ol class="logs" aria-label="로그">
   {#each shownLogs as l (l.seq)}
     <li class={l.level}>
       <time>{clock(l.ts)}</time>
@@ -151,6 +194,7 @@
     <li class="empty">아직 기록이 없습니다.</li>
   {/each}
 </ol>
+{/if}
 </div>
 
 <style>
@@ -170,7 +214,7 @@
   h2 {
     margin-top: 24px;
   }
-  .log-head h2 {
+  .section-head h2 {
     margin: 0;
   }
 
@@ -256,29 +300,122 @@
     color: var(--critical);
   }
 
-  .log-head {
+  .section-head {
     display: flex;
     align-items: baseline;
+    justify-content: space-between;
     gap: 12px;
     margin: 24px 0 8px;
   }
-
-  /* 기록 */
   .link {
     background: none;
     border: 0;
     padding: 0;
-    color: var(--accent);
+    color: var(--text-3);
     font-size: 12px;
     cursor: pointer;
   }
   .link:hover {
+    color: var(--text-2);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .logs {
+
+  /* 진행 상황: 노드 다섯 개를 선으로 잇는다. 선은 다음 노드가 도달했을 때 초록 */
+  .progress {
+    padding: 18px 8px 14px;
+  }
+  .steps {
     list-style: none;
     margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .step {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+  }
+  .step + .step::before {
+    content: "";
+    position: absolute;
+    top: 10px;
+    right: calc(50% + 14px);
+    left: calc(-50% + 14px);
+    height: 2px;
+    border-radius: 1px;
+    background: var(--stroke-2);
+  }
+  .step.done + .step.done::before {
+    background: var(--success);
+  }
+  .step.done + .step.active::before {
+    background: var(--accent);
+  }
+  .dot {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--stroke-2);
+    color: var(--on-accent);
+    box-sizing: border-box;
+  }
+  .step.done .dot {
+    background: var(--success);
+    border-color: var(--success);
+  }
+  .step.active .dot {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .spin {
+    display: grid;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation-duration: 3s;
+    }
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .label {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-3);
+    text-align: center;
+  }
+  .step.done .label {
+    color: var(--text-2);
+  }
+  .step.active .label {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  /* 로그 */
+  .logs {
+    list-style: none;
+    margin: 12px 0 0;
+    max-height: 240px;
+    overflow-y: auto;
     padding: 8px 0;
     background: var(--surface);
     border: 1px solid var(--stroke);
@@ -286,29 +423,25 @@
     font-size: 12px;
     line-height: 18px;
   }
-  .logs.all {
-    max-height: 240px;
-    overflow-y: auto;
-  }
-  li {
+  .logs li {
     display: flex;
     align-items: baseline;
     gap: 10px;
     padding: 2px 16px;
   }
-  li .msg {
+  .logs li .msg {
     color: var(--text-2);
     white-space: pre-wrap;
     word-break: break-word;
   }
-  li.warn .msg,
-  li.warn .tag {
+  .logs li.warn .msg,
+  .logs li.warn .tag {
     color: var(--critical);
   }
-  li.empty {
+  .logs li.empty {
     color: var(--text-3);
   }
-  li time {
+  .logs li time {
     color: var(--text-3);
     font-variant-numeric: tabular-nums;
     flex-shrink: 0;

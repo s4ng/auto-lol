@@ -48,7 +48,7 @@ League of Legends 클라이언트(LCU API)를 이용해 **매칭을 자동으로
 
 ```sh
 pnpm install
-pnpm tauri dev          # 개발 실행 (Vite 포트 5180)
+pnpm tauri dev          # 개발 실행 (Vite 포트 15180)
 pnpm tauri build        # 릴리스 빌드, NSIS 설치 파일 생성
 cd src-tauri && cargo test
 pnpm check              # 프론트엔드 타입 검사

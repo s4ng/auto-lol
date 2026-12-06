@@ -1,6 +1,6 @@
 //! 엔진 액터: 모든 LCU 이벤트를 한 태스크에서 순차 처리한다.
 //!
-//! 지연 작업(수락 딜레이, 락인 예약)은 별도 태스크에서 잠든 뒤 `EngineMsg::Timer`로 돌아오며,
+//! 지연 작업(수락 딜레이, 픽·밴 딜레이)은 별도 태스크에서 잠든 뒤 `EngineMsg::Timer`로 돌아오며,
 //! 세대 번호로 그 사이 상태가 바뀌었는지 확인한다.
 
 mod candidate;
@@ -10,7 +10,7 @@ mod ready_check;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -40,7 +40,12 @@ pub enum EngineMsg {
 
 pub enum Timer {
     Accept(u64),
+    /// 지연 중인 픽·밴 동작을 위해 마지막 세션을 다시 평가 (챔프 선택 세대 번호)
+    ChampSelect(u64),
 }
+
+/// 픽·밴 확정과 픽 의사 표시를 할 수 있게 된 뒤 기다리는 시간 (자동 수락과 같게)
+const CHAMP_SELECT_DELAY: Duration = ready_check::ACCEPT_DELAY;
 
 pub struct Engine {
     state: Arc<AppState>,
@@ -56,6 +61,10 @@ pub struct Engine {
     champions: HashMap<i32, String>,
     /// 챔프 선택 로그 스팸 방지용: 마지막으로 본 타이머 단계
     last_cs_timer_phase: Option<String>,
+    /// 재평가용 마지막 세션
+    last_session: Option<Session>,
+    /// 챔프 선택이 끝날 때마다 올려서 예약된 재평가를 무효화한다
+    cs_generation: u64,
 }
 
 impl Engine {
@@ -75,10 +84,12 @@ impl Engine {
             recorder,
             http: None,
             ready_check: ReadyCheck::default(),
-            champ_select: ChampSelect::default(),
+            champ_select: ChampSelect::new(CHAMP_SELECT_DELAY),
             lists: None,
             champions: HashMap::new(),
             last_cs_timer_phase: None,
+            last_session: None,
+            cs_generation: 0,
         }
     }
 
@@ -189,6 +200,11 @@ impl Engine {
     async fn on_timer(&mut self, timer: Timer) {
         match timer {
             Timer::Accept(generation) => self.on_accept_due(generation).await,
+            Timer::ChampSelect(generation) => {
+                if generation == self.cs_generation {
+                    self.evaluate_champ_select().await;
+                }
+            }
         }
     }
 
@@ -268,6 +284,9 @@ impl Engine {
         self.champ_select.reset();
         self.lists = None;
         self.last_cs_timer_phase = None;
+        self.last_session = None;
+        self.cs_generation += 1;
+        self.state.set_champ_stage(None);
     }
 
     async fn on_champ_select(&mut self, ev: LcuEvent) {
@@ -292,6 +311,17 @@ impl Engine {
             self.last_cs_timer_phase = Some(session.timer.phase.clone());
         }
 
+        self.state
+            .set_champ_stage(Some(champ_select::stage(&session)));
+        self.last_session = Some(session);
+        self.evaluate_champ_select().await;
+    }
+
+    /// 마지막 세션으로 결정 로직을 돌려 나온 동작을 실행한다.
+    async fn evaluate_champ_select(&mut self) {
+        let Some(session) = self.last_session.clone() else {
+            return;
+        };
         let cfg = self.cfg();
         if !cfg.champ_select.any_enabled() {
             return;
@@ -300,9 +330,9 @@ impl Engine {
             self.lists = Some(self.fetch_lists().await);
         }
         let lists = self.lists.clone().unwrap_or_default();
-        let cmds = self
-            .champ_select
-            .on_session(&session, &cfg.champ_select, &lists);
+        let cmds =
+            self.champ_select
+                .on_session(&session, &cfg.champ_select, &lists, Instant::now());
         self.execute(cmds).await;
     }
 
@@ -330,6 +360,9 @@ impl Engine {
     async fn execute(&mut self, cmds: Vec<Command>) {
         for cmd in cmds {
             match cmd {
+                Command::Recheck { after } => {
+                    self.schedule(after, Timer::ChampSelect(self.cs_generation))
+                }
                 Command::Report {
                     targets,
                     kind,

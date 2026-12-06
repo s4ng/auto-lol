@@ -2,14 +2,20 @@
 //!
 //! 세션 이벤트마다 전체 상태를 다시 보고 실행할 [`Command`] 목록을 돌려준다.
 //! REST 호출은 엔진이 하므로 여기서는 I/O가 없고, 기록된 세션으로 재생 테스트할 수 있다.
+//!
+//! 픽·밴 확정과 픽 의사 표시는 할 수 있게 된 순간부터 `delay`만큼 기다렸다가 한다.
+//! 기다리는 동안은 [`Command::Recheck`]로 엔진에 다시 평가를 요청한다.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
 use super::candidate::{self, Board};
 use crate::{
     config::ChampSelect as Cfg,
     lcu::types::{Action, ActionKind, Session, queue_label},
-    state::OutcomeKind,
+    state::{ChampStage, OutcomeKind},
 };
 
 /// 같은 액션에서 연속 실패하면 그 액션은 포기한다(무한 재시도 방지).
@@ -35,6 +41,15 @@ pub enum Command {
         kind: OutcomeKind,
         text: String,
     },
+    /// 이 시간 뒤 마지막 세션으로 다시 평가해 달라 (지연 중인 동작이 있음)
+    Recheck { after: Duration },
+}
+
+/// 지연을 재는 단위: 같은 액션이라도 의사 표시와 확정은 따로 잰다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Stage {
+    Hover,
+    Lock,
 }
 
 #[derive(Debug, Default)]
@@ -56,17 +71,45 @@ pub struct Lists {
     pub bannable: Option<HashSet<i32>>,
 }
 
+/// `Default`는 지연 없음(테스트용). 엔진은 [`ChampSelect::new`]로 지연을 준다.
 #[derive(Default)]
 pub struct ChampSelect {
     memos: HashMap<i64, Memo>,
     queue_noted: Option<i32>,
+    /// 동작할 수 있게 된 뒤 실제로 동작하기까지 기다리는 시간
+    delay: Duration,
+    /// (액션, 단계)별로 동작할 수 있게 된 시각
+    ready_since: HashMap<(i64, Stage), Instant>,
 }
 
 impl ChampSelect {
+    pub fn new(delay: Duration) -> Self {
+        Self {
+            delay,
+            ..Self::default()
+        }
+    }
+
     /// 챔프 선택이 끝났을 때(Delete, 단계 이탈).
     pub fn reset(&mut self) {
         self.memos.clear();
         self.queue_noted = None;
+        self.ready_since.clear();
+    }
+
+    /// 지연이 지났는지 확인한다. 처음 보는 (액션, 단계)면 시각을 기록하고 재평가를 요청한다.
+    fn due(&mut self, a: &Action, stage: Stage, now: Instant, out: &mut Vec<Command>) -> bool {
+        if self.delay.is_zero() {
+            return true;
+        }
+        match self.ready_since.get(&(a.id, stage)) {
+            Some(&since) => now.saturating_duration_since(since) >= self.delay,
+            None => {
+                self.ready_since.insert((a.id, stage), now);
+                out.push(Command::Recheck { after: self.delay });
+                false
+            }
+        }
     }
 
     /// REST 요청이 실패했을 때.
@@ -81,7 +124,13 @@ impl ChampSelect {
         cfg.any_enabled() && !s.is_custom_game && cfg.queues.contains(&s.queue_id)
     }
 
-    pub fn on_session(&mut self, s: &Session, cfg: &Cfg, lists: &Lists) -> Vec<Command> {
+    pub fn on_session(
+        &mut self,
+        s: &Session,
+        cfg: &Cfg,
+        lists: &Lists,
+        now: Instant,
+    ) -> Vec<Command> {
         let mut out = Vec::new();
         if cfg.any_enabled()
             && !cfg.queues.contains(&s.queue_id)
@@ -119,18 +168,18 @@ impl ChampSelect {
                 // 동시 밴 큐는 PLANNING에도 ban이 진행 중으로 나온다 → BAN_PICK에서만
                 (ActionKind::Ban, true, "BAN_PICK") if cfg.ban_enabled => {
                     let c = candidate::ban(s, &board, cfg, lists.bannable.as_ref());
-                    self.act(a, c, &mut out);
+                    self.act(a, c, now, &mut out);
                 }
                 (ActionKind::Pick, false, "PLANNING")
                     if cfg.pick_enabled && cfg.hover_during_planning =>
                 {
                     if let Some(c) = candidate::pick(s, &board, cfg, lists.pickable.as_ref()) {
-                        self.hover(a, c, &mut out);
+                        self.hover(a, c, now, &mut out);
                     }
                 }
                 (ActionKind::Pick, true, "BAN_PICK") if cfg.pick_enabled => {
                     let c = candidate::pick(s, &board, cfg, lists.pickable.as_ref());
-                    self.act(a, c, &mut out);
+                    self.act(a, c, now, &mut out);
                 }
                 _ => {}
             }
@@ -160,19 +209,27 @@ impl ChampSelect {
         true
     }
 
-    /// 내 차례: 후보를 바로 확정한다.
-    fn act(&mut self, a: &Action, c: Option<i32>, out: &mut Vec<Command>) {
+    /// 내 차례: 지연이 지나면 후보를 확정한다.
+    fn act(&mut self, a: &Action, c: Option<i32>, now: Instant, out: &mut Vec<Command>) {
         match c {
-            Some(c) => self.lock(a, c, out),
+            Some(c) => {
+                if self.due(a, Stage::Lock, now, out) {
+                    self.lock(a, c, out)
+                }
+            }
             None => self.note_no_candidate(a, out),
         }
     }
 
-    fn hover(&mut self, a: &Action, c: i32, out: &mut Vec<Command>) {
+    fn hover(&mut self, a: &Action, c: i32, now: Instant, out: &mut Vec<Command>) {
         let m = self.memos.entry(a.id).or_default();
         if a.champion_id == c || m.last_set == Some(c) {
             return;
         }
+        if !self.due(a, Stage::Hover, now, out) {
+            return;
+        }
+        let m = self.memos.entry(a.id).or_default();
         m.history.push(c);
         m.last_set = Some(c);
         out.push(Command::Hover {
@@ -207,6 +264,21 @@ impl ChampSelect {
                 ),
             });
         }
+    }
+}
+
+/// 세션이 밴 쪽인지 픽 쪽인지. 준비 단계는 밴 앞이라 밴으로 본다.
+/// 밴 단계에서 남은 밴 액션이 없으면(블라인드 픽 등 밴이 없는 모드 포함) 픽이다.
+pub fn stage(s: &Session) -> ChampStage {
+    match s.timer.phase.as_str() {
+        "PLANNING" => ChampStage::Ban,
+        "BAN_PICK"
+            if s.all_actions()
+                .any(|a| a.kind == ActionKind::Ban && !a.completed) =>
+        {
+            ChampStage::Ban
+        }
+        _ => ChampStage::Pick,
     }
 }
 
@@ -252,7 +324,7 @@ mod tests {
             .iter()
             .flat_map(|s| {
                 let phase = s.timer.phase.clone();
-                cs.on_session(s, c, &lists)
+                cs.on_session(s, c, &lists, Instant::now())
                     .into_iter()
                     .map(move |cmd| (phase.clone(), cmd))
             })
@@ -361,7 +433,7 @@ mod tests {
             a.champion_id = 83;
         }
         let mut cs = ChampSelect::default();
-        let cmds = cs.on_session(&s, &cfg(), &Lists::default());
+        let cmds = cs.on_session(&s, &cfg(), &Lists::default(), Instant::now());
         assert!(
             cmds.iter()
                 .any(|c| matches!(c, Command::Report { kind: OutcomeKind::Manual, text, .. } if text.contains("직접 밴")))
@@ -376,17 +448,75 @@ mod tests {
         let mut c = cfg();
         c.pick_enabled = false;
         c.ban_enabled = false;
-        assert!(cs.on_session(s, &c, &Lists::default()).is_empty());
+        assert!(
+            cs.on_session(s, &c, &Lists::default(), Instant::now())
+                .is_empty()
+        );
 
         c.pick_enabled = true;
         c.queues = vec![420];
-        let cmds = cs.on_session(s, &c, &Lists::default());
+        let cmds = cs.on_session(s, &c, &Lists::default(), Instant::now());
         assert!(matches!(
             cmds.as_slice(),
             [Command::Report { kind: OutcomeKind::Skipped, targets, .. }] if targets == &vec![ActionKind::Pick]
         ));
         // 안내는 한 번만
-        assert!(cs.on_session(s, &c, &Lists::default()).is_empty());
+        assert!(
+            cs.on_session(s, &c, &Lists::default(), Instant::now())
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn stage_follows_ban_then_pick() {
+        let stages: Vec<_> = sessions().iter().map(stage).collect();
+        assert_eq!(stages.first(), Some(&ChampStage::Ban));
+        assert_eq!(stages.last(), Some(&ChampStage::Pick));
+        // 밴에서 픽으로 한 번만 넘어가고 되돌아가지 않는다
+        let first_pick = stages.iter().position(|s| *s == ChampStage::Pick).unwrap();
+        assert!(stages[first_pick..].iter().all(|s| *s == ChampStage::Pick));
+    }
+
+    #[test]
+    fn delay_holds_actions_until_elapsed() {
+        let all = sessions();
+        let s = all.iter().find(|s| s.timer.phase == "BAN_PICK").unwrap();
+        let d = Duration::from_millis(1500);
+        let mut cs = ChampSelect::new(d);
+        let (c, lists) = (cfg(), Lists::default());
+        let t0 = Instant::now();
+        let is_lock = |c: &Command| matches!(c, Command::Lock { action_id: 7, .. });
+
+        // 처음 보면 확정하지 않고 재평가만 요청한다
+        let cmds = cs.on_session(s, &c, &lists, t0);
+        assert!(!cmds.iter().any(is_lock));
+        assert!(cmds.contains(&Command::Recheck { after: d }));
+        // 지연 전에는 다시 봐도 확정하지 않고, 재평가 요청도 반복하지 않는다
+        let cmds = cs.on_session(s, &c, &lists, t0 + Duration::from_millis(1000));
+        assert!(cmds.is_empty());
+        // 지연이 지나면 확정
+        let cmds = cs.on_session(s, &c, &lists, t0 + d);
+        assert!(cmds.iter().any(is_lock));
+    }
+
+    #[test]
+    fn manual_choice_during_delay_wins() {
+        let all = sessions();
+        let mut s = all
+            .iter()
+            .find(|s| s.timer.phase == "BAN_PICK")
+            .unwrap()
+            .clone();
+        let d = Duration::from_millis(1500);
+        let mut cs = ChampSelect::new(d);
+        let t0 = Instant::now();
+        cs.on_session(&s, &cfg(), &Lists::default(), t0);
+        // 기다리는 사이 사용자가 직접 고름
+        for a in s.actions.iter_mut().flatten().filter(|a| a.id == 7) {
+            a.champion_id = 83;
+        }
+        let cmds = cs.on_session(&s, &cfg(), &Lists::default(), t0 + d);
+        assert!(!cmds.iter().any(|c| matches!(c, Command::Lock { .. })));
     }
 
     #[test]
@@ -397,7 +527,7 @@ mod tests {
         let c = cfg();
         let lists = Lists::default();
         for _ in 0..MAX_FAILURES {
-            let cmds = cs.on_session(s, &c, &lists);
+            let cmds = cs.on_session(s, &c, &lists, Instant::now());
             assert!(
                 cmds.iter()
                     .any(|c| matches!(c, Command::Lock { action_id: 7, .. }))
@@ -405,7 +535,7 @@ mod tests {
             cs.on_failure(7);
         }
         assert!(
-            !cs.on_session(s, &c, &lists)
+            !cs.on_session(s, &c, &lists, Instant::now())
                 .iter()
                 .any(|c| matches!(c, Command::Lock { action_id: 7, .. }))
         );
