@@ -127,7 +127,11 @@
 
 <h2>정보</h2>
 <div class="stack">
-  <SettingRow title="Auto LoL">
+  <!-- Riot 개발자 정책이 요구하는 법적 고지. 원문 그대로 둔다. -->
+  <SettingRow
+    title="Auto LoL"
+    desc="Auto LoL is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc."
+  >
     {#if version}<span class="version">버전 {version}</span>{/if}
   </SettingRow>
 </div>

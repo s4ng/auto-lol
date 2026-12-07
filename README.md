@@ -69,3 +69,9 @@ Tauri 2 · Rust (tokio, reqwest/tokio-tungstenite + native-tls, sysinfo) · Svel
 - LCU는 Riot이 공식 지원하지 않는 API라서 패치에 따라 동작이 바뀔 수 있습니다.
 - 클라이언트의 로비와 챔피언 선택만 자동화하며, 인게임 자동화는 하지 않습니다.
 - Riot Games와 관련 없는 개인 프로젝트입니다. 앱 아이콘은 자체 디자인입니다.
+
+## 라이선스
+
+[MIT](LICENSE). 이 저장소의 코드와 자체 디자인 아이콘에만 적용됩니다. 앱이 클라이언트에서 받아 보여 주는 챔피언 이름과 아이콘은 Riot Games의 것입니다.
+
+Auto LoL is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
