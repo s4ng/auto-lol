@@ -46,6 +46,8 @@ pub enum Timer {
 
 /// 픽·밴 확정과 픽 의사 표시를 할 수 있게 된 뒤 기다리는 시간 (자동 수락과 같게)
 const CHAMP_SELECT_DELAY: Duration = ready_check::ACCEPT_DELAY;
+/// 픽 순서·라인이 바뀐 뒤, 또는 차례 중에 챔피언을 바꿔 선택한 뒤 확정까지 기다리는 시간
+const SWAP_DELAY: Duration = Duration::from_secs(1);
 
 pub struct Engine {
     state: Arc<AppState>,
@@ -84,7 +86,7 @@ impl Engine {
             recorder,
             http: None,
             ready_check: ReadyCheck::default(),
-            champ_select: ChampSelect::new(CHAMP_SELECT_DELAY),
+            champ_select: ChampSelect::new(CHAMP_SELECT_DELAY, SWAP_DELAY),
             lists: None,
             champions: HashMap::new(),
             last_cs_timer_phase: None,
@@ -373,6 +375,7 @@ impl Engine {
                         self.state.set_outcome(t, kind, text.clone());
                     }
                 }
+                Command::Log(text) => self.state.log_info(text),
                 Command::Hover {
                     action_id,
                     kind,

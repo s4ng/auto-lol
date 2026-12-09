@@ -56,6 +56,19 @@ pub fn queue_label(id: i32) -> String {
     }
 }
 
+/// 포지션의 사용자용 이름. 프론트 `lol.ts`의 `POSITIONS`와 맞춘다.
+pub fn position_label(p: &str) -> &'static str {
+    match p {
+        "top" => "탑",
+        "jungle" => "정글",
+        "middle" => "미드",
+        "bottom" => "원딜",
+        "utility" => "서폿",
+        "" => "없음",
+        _ => "알 수 없음",
+    }
+}
+
 /// 챔프 선택 타이머 단계의 사용자용 이름.
 pub fn timer_phase_label(p: &str) -> &str {
     match p {
