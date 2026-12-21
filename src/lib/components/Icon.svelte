@@ -12,6 +12,7 @@
     | "up"
     | "down"
     | "chevron"
+    | "download"
     | "pos-top"
     | "pos-jungle"
     | "pos-middle"
@@ -62,6 +63,10 @@
     <path d="M4 6l4 4 4-4" />
   {:else if name === "chevron"}
     <path d="M6 4l4 4-4 4" />
+  {:else if name === "download"}
+    <path d="M8 2.5v7.5" />
+    <path d="M4.8 6.8L8 10l3.2-3.2" />
+    <path d="M2.75 10.75v1.75c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1v-1.75" />
   {:else if name.startsWith("pos-")}
     <!-- 미니맵 테두리 + 포지션 표시 -->
     <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2" stroke-width="1" opacity="0.45" />

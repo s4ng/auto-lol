@@ -77,12 +77,17 @@ export interface PerPosition {
 
 export interface Config {
   version: number;
-  autoAccept: { enabled: boolean };
+  /** delayMs: 매칭이 잡힌 뒤 수락까지 기다리는 시간(밀리초) */
+  autoAccept: { enabled: boolean; delayMs: number };
   champSelect: {
     pickEnabled: boolean;
     banEnabled: boolean;
     queues: number[];
     hoverDuringPlanning: boolean;
+    /** 픽할 수 있게 된 뒤 기다리는 시간(밀리초) */
+    pickDelayMs: number;
+    /** 밴 차례가 온 뒤 확정까지 기다리는 시간(밀리초) */
+    banDelayMs: number;
     picks: PerPosition;
     bans: PerPosition;
   };
@@ -100,6 +105,27 @@ export const setAutostart = (on: boolean) => invoke<boolean>("set_autostart", { 
 
 export const onConfig = (cb: (c: Config) => void): Promise<UnlistenFn> =>
   listen<Config>("config", (e) => cb(e.payload));
+
+// ---- 업데이트 (src-tauri/src/updater.rs) ----
+
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  /** 전체 크기를 모르면 null */
+  total: number | null;
+}
+
+/** GitHub 최신 릴리스를 확인한다. 새 버전이 없으면 null. */
+export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
+/** 내려받아 설치한다. 설치 프로그램이 뜨면 앱이 꺼졌다가 설치 뒤 다시 켜진다. */
+export const installUpdate = () => invoke<void>("install_update");
+
+export const onUpdateProgress = (cb: (p: UpdateProgress) => void): Promise<UnlistenFn> =>
+  listen<UpdateProgress>("update-progress", (e) => cb(e.payload));
 
 // ---- 챔피언 (src-tauri/src/champions.rs) ----
 

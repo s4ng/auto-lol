@@ -11,8 +11,6 @@ use crate::{config::AutoAccept, lcu::http::LcuHttp};
 
 const ACCEPT_PATH: &str = "/lol-matchmaking/v1/ready-check/accept";
 const READY_CHECK_PATH: &str = "/lol-matchmaking/v1/ready-check";
-/// 매칭 발견 후 수락까지 기다리는 시간 (고정)
-pub const ACCEPT_DELAY: Duration = Duration::from_millis(1500);
 
 #[derive(Default)]
 pub struct ReadyCheck {
@@ -45,7 +43,7 @@ impl ReadyCheck {
         }
         self.handled = true;
         Trigger::Schedule {
-            delay: ACCEPT_DELAY,
+            delay: cfg.delay(),
             generation: self.generation,
         }
     }
@@ -93,7 +91,10 @@ mod tests {
     use super::*;
 
     fn cfg(enabled: bool) -> AutoAccept {
-        AutoAccept { enabled }
+        AutoAccept {
+            enabled,
+            delay_ms: 400,
+        }
     }
 
     #[test]
@@ -102,7 +103,7 @@ mod tests {
         let Trigger::Schedule { delay, generation } = rc.trigger(&cfg(true)) else {
             panic!("첫 트리거는 예약되어야 함");
         };
-        assert_eq!(delay, ACCEPT_DELAY);
+        assert_eq!(delay, Duration::from_millis(400));
         assert!(rc.is_current(generation));
         // phase 이벤트와 ready-check 이벤트가 둘 다 와도 한 번만
         assert!(matches!(rc.trigger(&cfg(true)), Trigger::Skip));

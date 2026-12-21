@@ -145,7 +145,7 @@ None/Lobby ─► Matchmaking ─► ReadyCheck ─► ChampSelect ─► GameSt
 on Phase(ReadyCheck) or ReadyCheck(d):
   if !config.autoAccept.enabled → return
   if d.state == InProgress && d.playerResponse == None && !scheduled:
-      schedule Timer(Accept) after 1.5초 (고정)
+      schedule Timer(Accept) after autoAccept.delayMs (기본 0.25초)
 on Timer(Accept):
   d = GET ready-check            // 대기 중 취소/수동 수락 확인
   if still InProgress && None → POST accept
@@ -183,13 +183,13 @@ on Session(s):
 
 **act(action, champ)**
 
-차례가 오면 1.5초 뒤 `PATCH {championId, completed: true}`로 확정한다. (2026-12에 확정 방식 선택(직전 확정/선택만)을 없애고 즉시 확정만 남겼다. 너무 빨라 어색해서 자동 수락과 같은 1.5초 지연을 넣었다. 준비 단계 의사 표시도 같다.) 지연은 결정 로직이 (액션, 의사 표시/확정)별로 처음 동작 가능해진 시각을 기록해 재고, 기다리는 동안 `Command::Recheck`로 엔진에 마지막 세션의 재평가를 요청한다. 그 사이 사용자가 직접 고르면 개입으로 감지되어 동작하지 않는다.
+차례가 오면 대기 시간 뒤 `PATCH {championId, completed: true}`로 확정한다. 대기 시간은 픽(`champSelect.pickDelayMs`)과 밴(`champSelect.banDelayMs`)을 따로 설정하고 기본값은 0.25초다. 준비 단계 의사 표시도 픽 대기 시간을 쓴다. (2026-12에 확정 방식 선택(직전 확정/선택만)을 없애고 즉시 확정만 남겼다. 너무 빨라 어색해서 1.5초 고정 지연을 넣었다가, 1.0.3에서 기본 0.25초로 줄이고 수락·픽·밴마다 설정하게 했다.) 지연은 결정 로직이 (액션, 의사 표시/확정)별로 처음 동작 가능해진 시각을 기록해 재고, 기다리는 동안 `Command::Recheck`로 엔진에 마지막 세션의 재평가를 요청한다. 그 사이 사용자가 직접 고르면 개입으로 감지되어 동작하지 않는다.
 
 - 픽은 `champSelect.pickEnabled`, 밴은 `champSelect.banEnabled`가 켜져 있을 때만 한다. 준비 단계 의사 표시는 픽 쪽 설정이다.
 
 - 같은 champ로 이미 호버 중이면 PATCH 생략(이벤트 폭주 방지)
 - 후보가 바뀌면(누가 먼저 픽함) 다시 PATCH
-- 픽 차례에 기다리는 동안 다른 챔피언이 선택돼 있으면(라인이 바뀌었거나 그 챔피언이 막힘) 후보를 먼저 선택(`Command::Hover`)해 두고, 선택한 뒤 1초가 지나야 확정한다. 밴은 선택 없이 확정만 한다.
+- 픽 차례에 기다리는 동안 다른 챔피언이 선택돼 있으면(라인이 바뀌었거나 그 챔피언이 막힘) 후보를 먼저 선택(`Command::Hover`)해 두고, 선택한 뒤 픽 대기 시간이 지나야 확정한다. 밴은 선택 없이 확정만 한다.
 
 **순서·라인 교환 (2026-12)**
 
@@ -197,7 +197,7 @@ on Session(s):
 
 - 같은 종류의 교환 전 액션 기록(엔진이 넣은 챔피언, 직접 선택 여부)을 새 액션으로 옮긴다. 새 액션에 이미 있는 챔피언은 교환으로 따라온 것이라 직접 선택으로 보지 않는다. (1.0.1에서는 이것을 직접 선택으로 오인해 자동 픽이 멈췄다.)
 - 교환 전에 직접 골랐다면 교환 뒤에도 자동화하지 않는다.
-- 다시 고르기(의사 표시, 차례 중 선택)는 바로 한다. 바뀐 자리가 지금 내 차례면 확정은 바뀐 때부터 1초 뒤에 한다(`SWAP_DELAY`). 아직 차례가 아니면 차례가 왔을 때 평소처럼 1.5초 뒤에 확정한다.
+- 다시 고르기(의사 표시, 차례 중 선택)는 바로 한다. 바뀐 자리가 지금 내 차례면 확정은 바뀐 때부터 대기 시간 뒤에 한다(1.0.2까지는 따로 1초). 아직 차례가 아니면 차례가 온 때부터 대기 시간을 잰다.
 - 바뀐 라인의 목록(→ 공통 목록)에 쓸 챔피언이 없으면 아무것도 하지 않는다. 전 라인 챔피언이 선택된 채로 남아도 확정하지 않는다.
 - 교환 요청을 보내거나 받아 주지는 않는다. 사용자가 클라이언트에서 한 교환을 따라가기만 한다.
 
@@ -238,12 +238,14 @@ fn ban_champ (s: &Session, pos: Position, cfg: &Config, bannable: &HashSet<i32>)
 ```jsonc
 {
   "version": 2,                            // 1 → 2: champSelect.enabled를 pickEnabled/banEnabled로 나눔 (읽을 때 자동 이전)
-  "autoAccept": { "enabled": true },       // 수락 대기 1.5초 고정
+  "autoAccept": { "enabled": true, "delayMs": 250 },  // 수락까지 대기(밀리초, 0~10000). 버전 1의 [최소, 최대] 배열은 기본값으로 바꿈
   "champSelect": {
     "pickEnabled": true,
     "banEnabled": true,
     "queues": [400, 420, 430, 440, 490],   // 일반(드래프트/블라인드), 솔랭, 자랭, 빠른 대전
     "hoverDuringPlanning": true,
+    "pickDelayMs": 250,                    // 픽 확정·의사 표시 전 대기(밀리초, 0~10000)
+    "banDelayMs": 250,                     // 밴 확정 전 대기(밀리초, 0~10000)
     "picks": { "top": [86, 122], "jungle": [64], "middle": [103], "bottom": [222], "utility": [412], "default": [103] },
     "bans":  { "default": [157, 238] }
   },
@@ -312,7 +314,7 @@ fn ban_champ (s: &Session, pos: Position, cfg: &Config, bannable: &HashSet<i32>)
 |---|---|
 | 대시보드 | 연결 상태, 현재 단계, 자동 수락/픽밴 토글, 현재 챔프 선택 요약(내 포지션, 예정 픽/밴, 수동 전환 여부), 최근 로그 |
 | 픽/밴 | 포지션 탭(탑/정글/미드/원딜/서폿/기본) × 픽·밴 목록. 챔피언 검색(초성 검색 지원 고려) + 드래그 정렬 |
-| 설정 | 수락 딜레이, 락인 모드/시점, 대상 큐, 경량 모드 전환 시간, 최소화 시작 |
+| 설정 | 대기 시간(수락·픽·밴), 픽 미리 보여 주기, 대상 큐, 시작 프로그램, 경량 모드 전환 시간, 트레이로 시작 |
 
 ### IPC
 
@@ -322,14 +324,29 @@ fn ban_champ (s: &Session, pos: Position, cfg: &Config, bannable: &HashSet<i32>)
 | `get_config()` / `save_config(cfg)` | 설정 |
 | `get_champions()` | 캐시된 챔피언 목록 |
 | `set_toggle(kind, on)` | 자동 수락/픽밴 on/off |
+| `check_update()` | GitHub 최신 릴리스 확인. 새 버전이 있으면 `{version, currentVersion}` |
+| `install_update()` | 확인한 새 버전을 내려받아 설치 (Windows에서는 앱이 꺼짐) |
 
 | 이벤트 | 페이로드 |
 |---|---|
 | `status` | 연결 상태, 단계 |
 | `champ-select` | 요약(포지션, 예정 픽/밴, 수동 여부) |
 | `log` | 로그 1줄 |
+| `update-progress` | 업데이트 내려받기 진행률 `{downloaded, total}` |
 
 - 챔피언 아이콘: 커스텀 프로토콜 `lcu-asset://champion/{id}` → 백엔드가 LCU에서 받아 디스크 캐시 후 응답 (웹뷰가 LCU 인증/인증서를 다룰 필요 없음)
+
+### 자동 업데이트
+
+`tauri-plugin-updater`로 GitHub 릴리스에서 새 버전을 받는다. 별도 서버는 없다.
+
+- 엔드포인트: `https://github.com/s4ng/auto-lol/releases/latest/download/latest.json`. 최신 릴리스(프리릴리스 제외)에 올린 `latest.json`을 읽는다. GitHub API가 아니라 파일 다운로드라 요청 제한을 신경 쓰지 않아도 된다.
+- 확인 시점: 창이 열려 화면이 새로 그려질 때(`UpdateBar` 마운트). 경량 모드를 꺼서 화면이 계속 남아 있으면, 창으로 돌아왔을 때(focus) 마지막 확인에서 1시간이 지났으면 다시 확인한다. 트레이로만 떠 있을 때는 확인하지 않는다.
+- 새 버전이 있으면 창 위쪽에 알림 막대를 띄운다. "업데이트"를 누르면 내려받고(진행률 표시) 설치 프로그램을 passive 모드(`/P /UPDATE /R`)로 실행한 뒤 앱이 꺼진다. 모든 사용자용 설치라 UAC를 묻고, 설치가 끝나면 설치 프로그램이 앱을 다시 켠다. 확인 실패(오프라인, `latest.json` 없음)는 화면에 띄우지 않고 파일 로그에만 남긴다.
+- 설치 프로그램 훅은 업데이트(`$UpdateMode = 1`)일 때 시작 프로그램 등록 여부를 다시 묻지 않는다.
+- 다시 켤 때 지금 실행 인자를 그대로 넘긴다. 시작 프로그램(`--autostart`)으로 켜진 앱을 업데이트하면 다시 켜질 때도 트레이로만 시작한다.
+- 서명: 설치 파일은 minisign 키로 서명하고(`bundle.createUpdaterArtifacts`), 앱은 `plugins.updater.pubkey`로 확인한다. 개인 키를 잃으면 이미 설치된 앱이 새 버전을 받을 수 없으므로 백업해 둔다. 릴리스 절차는 AGENTS.md "릴리스 순서".
+- 업데이트 기능은 1.0.3부터 들어 있다. 1.0.2 이하에서는 1.0.3을 직접 설치해야 한다.
 
 ---
 
@@ -364,6 +381,7 @@ auto-lol/
       ├─ commands.rs
       ├─ tray.rs
       ├─ window.rs         # 경량 모드
+      ├─ updater.rs        # GitHub 릴리스 자동 업데이트
       └─ assets.rs         # lcu-asset:// 프로토콜
    └─ tests/fixtures/      # 실제 session/ready-check JSON
 ```
@@ -388,6 +406,7 @@ auto-lol/
 | M4 | 픽/밴 (instant) + candidate 테스트 | 일반 드래프트에서 자동 밴/픽 | 구현, fixture 재생 테스트 통과, 실전 확인 대기 |
 | M5 | 호버, beforeTimeout, 사용자 개입 감지, 큐 필터, 닷지 처리 | 엣지 케이스 체크리스트 통과 | 구현 (호버, 확정 예약, 개입 감지, 큐 필터, 닷지 초기화, 셀 교환) |
 | M6 | 픽/밴 편집 GUI, 설정 화면, 아이콘 프로토콜 | GUI로 설정 후 즉시 반영 | ✅ (초성 검색, 드래그 정렬, 아이콘 프로토콜) |
+| M7 | 대기 시간 설정, GitHub 릴리스 자동 업데이트 | 설정한 시간대로 동작, 앱 안에서 다음 버전으로 업데이트 | 구현, 실전 확인 대기 |
 
 ---
 

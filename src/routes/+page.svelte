@@ -20,6 +20,7 @@
   import Dashboard from "$lib/components/Dashboard.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import Settings from "$lib/components/Settings.svelte";
+  import UpdateBar from "$lib/components/UpdateBar.svelte";
 
   const MAX_LOGS = 200;
 
@@ -122,6 +123,8 @@
       </button>
     </div>
   {/if}
+
+  <UpdateBar />
 
   <div class="body">
     {#if tab === "dashboard"}

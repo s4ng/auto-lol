@@ -40,6 +40,10 @@
     }
   }
 
+  /** 대기 시간 선택지(밀리초). 설정 파일에 다른 값이 있으면 그 값도 보여 준다. */
+  const DELAY_PRESETS = [0, 250, 500, 1000, 1500, 2000, 3000, 5000];
+  const delayLabel = (ms: number) => (ms === 0 ? "즉시" : `${ms / 1000}초`);
+
   const lightweightLabel = $derived.by(() => {
     const s = config.app.lightweightAfterSec;
     if (s < 0) return "사용 안 함";
@@ -47,6 +51,21 @@
     return s >= 60 ? `${Math.round(s / 60)}분 후` : `${s}초 후`;
   });
 </script>
+
+{#snippet delaySelect(label: string, value: number, set: (c: Config, ms: number) => void)}
+  <select
+    aria-label={label}
+    value={String(value)}
+    onchange={(e) => patch((c) => set(c, Number(e.currentTarget.value)))}
+  >
+    {#each DELAY_PRESETS as ms (ms)}
+      <option value={String(ms)}>{delayLabel(ms)}</option>
+    {/each}
+    {#if !DELAY_PRESETS.includes(value)}
+      <option value={String(value)}>{delayLabel(value)}</option>
+    {/if}
+  </select>
+{/snippet}
 
 <h2>자동 픽/밴</h2>
 <div class="stack">
@@ -81,6 +100,22 @@
         {/each}
       </div>
     {/snippet}
+  </SettingRow>
+</div>
+
+<h2>대기 시간</h2>
+<div class="stack">
+  <SettingRow title="자동 수락" desc="매칭이 잡힌 뒤 수락하기까지 기다립니다.">
+    {@render delaySelect("자동 수락 대기 시간", config.autoAccept.delayMs, (c, ms) => (c.autoAccept.delayMs = ms))}
+  </SettingRow>
+  <SettingRow
+    title="자동 픽"
+    desc="내 픽 차례가 온 뒤 확정하기까지 기다립니다. 픽을 미리 보여 줄 때와 픽 순서·라인을 바꾼 뒤에도 이만큼 기다립니다."
+  >
+    {@render delaySelect("자동 픽 대기 시간", config.champSelect.pickDelayMs, (c, ms) => (c.champSelect.pickDelayMs = ms))}
+  </SettingRow>
+  <SettingRow title="자동 밴" desc="내 밴 차례가 온 뒤 확정하기까지 기다립니다.">
+    {@render delaySelect("자동 밴 대기 시간", config.champSelect.banDelayMs, (c, ms) => (c.champSelect.banDelayMs = ms))}
   </SettingRow>
 </div>
 

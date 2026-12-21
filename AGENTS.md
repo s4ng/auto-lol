@@ -6,25 +6,27 @@
 
 LoL 클라이언트의 비공식 로컬 API(LCU)로 **매칭 자동 수락**과 **챔프 선택 자동 픽/밴**을 하는 Windows 트레이 앱. Tauri 2(Rust 백엔드) + SvelteKit(Svelte 5, 정적 빌드).
 
-## 현재 상태 (2026-12-09 기준, 1.0.2)
+## 현재 상태 (2026-12-21 기준, 1.0.3)
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | M1 | 클라이언트 탐지, REST/WebSocket 연결·재연결, 이벤트 기록 | ✅ 실전 확인 |
 | M2 | 트레이, 경량 모드(창 닫으면 WebView 해제) | ✅ 실전 확인 (WebView2 약 346MB → 0) |
 | M3 | 자동 수락 | ✅ 실전 확인 (매칭 후 약 1초에 수락) |
-| M4·M5 | 자동 픽/밴: 1.5초 뒤 확정, 준비 단계 의사 표시, 사용자 개입 감지, 큐 필터, 닷지 초기화, 순서·라인 교환 따라가기(교환 1초 뒤 확정) | 픽·의사 표시·개입 감지 ✅ 실전 확인. 밴은 bannable `[-1]` 버그 수정 후 **재확인 필요**. 교환 따라가기는 **실전 확인 필요** |
+| M4·M5 | 자동 픽/밴: 대기 시간(설정, 기본 0.25초) 뒤 확정, 준비 단계 의사 표시, 사용자 개입 감지, 큐 필터, 닷지 초기화, 순서·라인 교환 따라가기(교환 뒤 픽 대기 시간만큼 기다려 확정) | 픽·의사 표시·개입 감지 ✅ 실전 확인. 밴은 bannable `[-1]` 버그 수정 후 **재확인 필요**. 교환 따라가기는 **실전 확인 필요** |
 | M6 | 픽·밴 편집(초성 검색, 드래그 정렬), 설정 화면, 챔피언 아이콘 | ✅ UI 자동화로 확인 |
+| M7 | 대기 시간 설정(수락·픽·밴, 기본 0.25초), GitHub 릴리스 자동 업데이트 | 대기 시간 화면, 업데이트 알림·실패 표시는 테스트 서버로 확인. 실제 업데이트(내려받기 → UAC → 설치 → 다시 켜짐)는 **확인 필요** |
 
 ### 다음에 할 일 (우선순위 순)
 
 1. **자동 밴 실전 재확인.** 2026-12-05 첫 판에서 bannable 목록이 `[-1]`이라 밴을 건너뛰었다(수정함). 밴 목록을 채우고 다시 돌려 "밴 확정" 로그와 클라이언트 결과를 본다. 연결 알림(토스트)도 눈으로 확인한다.
-2. **순서·라인 교환 실전 확인.** 2026-12-09 판에서 교환 뒤 "직접 픽을 골라서 자동 픽을 멈췄습니다"가 떠서 자동 픽이 멈췄다. 교환으로 받은 액션에 이미 챔피언이 있어서 직접 선택으로 오인한 것으로 보고 고쳤다(`champ_select.rs`의 `follow_seat`). 릴리스 빌드라 이벤트 기록이 없어 원인은 추정이다. 디버그 빌드로 교환해 보고 "픽 순서가 바뀌었습니다"·"라인이 바뀌었습니다" 뒤 1초에 "픽 확정"이 나오는지 본다. 이벤트 기록에서 아래 두 가지도 확인해 "LCU 실측 사실"에 옮긴다.
+2. **순서·라인 교환 실전 확인.** 2026-12-09 판에서 교환 뒤 "직접 픽을 골라서 자동 픽을 멈췄습니다"가 떠서 자동 픽이 멈췄다. 교환으로 받은 액션에 이미 챔피언이 있어서 직접 선택으로 오인한 것으로 보고 고쳤다(`champ_select.rs`의 `follow_seat`). 릴리스 빌드라 이벤트 기록이 없어 원인은 추정이다. 디버그 빌드로 교환해 보고 "픽 순서가 바뀌었습니다"·"라인이 바뀌었습니다" 뒤 픽 대기 시간이 지나 "픽 확정"이 나오는지 본다. 이벤트 기록에서 아래 두 가지도 확인해 "LCU 실측 사실"에 옮긴다.
    - 픽 순서 교환 직후 새 픽 액션의 `championId`가 내 선택인지, 원래 그 자리 아군의 선택인지
    - 라인 교환(`positionSwaps`) 때 `assignedPosition`만 바뀌는지, 셀도 바뀌는지
-3. 대시보드에 챔프 선택 요약(내 포지션, 예정 픽/밴, 수동 전환 여부)을 표시한다. 지금은 "진행 상황" 카드(클라이언트 연결 → 매칭 → 밴 → 픽 → 게임 시작)만 있다. 단계는 `Status.champStage`(`engine/champ_select.rs`의 `stage`)로 알린다. 진행 상황 카드가 실제 게임에서 단계대로 넘어가는지도 아직 확인하지 않았다.
-4. 엔진 실행부 테스트. `LcuHttp`를 트레이트로 추상화하고 mock으로 "세션 시퀀스 → 호출된 REST" 검증(설계 §9). 지금은 결정 로직(`champ_select.rs`)만 테스트한다.
-5. 미검증 엣지 케이스:
+3. **자동 업데이트 실전 확인.** 업데이트 기능은 1.0.3부터 들어 있으므로 1.0.3은 직접 설치한다. 다음 버전을 릴리스해(`latest.json` 포함) 1.0.3에서 창을 열었을 때 알림 막대 → 내려받기 진행률 → UAC → 설치 → 앱이 다시 켜지는지 본다.
+4. 대시보드에 챔프 선택 요약(내 포지션, 예정 픽/밴, 수동 전환 여부)을 표시한다. 지금은 "진행 상황" 카드(클라이언트 연결 → 매칭 → 밴 → 픽 → 게임 시작)만 있다. 단계는 `Status.champStage`(`engine/champ_select.rs`의 `stage`)로 알린다. 진행 상황 카드가 실제 게임에서 단계대로 넘어가는지도 아직 확인하지 않았다.
+5. 엔진 실행부 테스트. `LcuHttp`를 트레이트로 추상화하고 mock으로 "세션 시퀀스 → 호출된 REST" 검증(설계 §9). 지금은 결정 로직(`champ_select.rs`)만 테스트한다.
+6. 미검증 엣지 케이스:
    - 블라인드 픽(430)
    - 클라이언트 재시작이나 계정 전환 시 재연결
    - 관리자 권한으로 실행된 클라이언트(lockfile 경로로 접속)
@@ -68,12 +70,13 @@ src-tauri/src/
 ├─ state.rs            AppState(연결 상태, 단계, 로그 링버퍼, 현재 LcuHttp) + 이벤트 emit
 ├─ tray.rs / window.rs 트레이 메뉴, 경량 모드(창 숨김 → N초 후 destroy, 세대 번호로 취소)
 ├─ commands.rs         IPC 커맨드
+├─ updater.rs          GitHub 릴리스 latest.json으로 새 버전 확인·설치 (tauri-plugin-updater)
 └─ recorder.rs         디버그 빌드에서 이벤트를 JSONL로 기록
 
 src/
 ├─ lib/ipc.ts          백엔드 타입/커맨드/이벤트 래퍼 (Rust 구조체와 1:1로 맞출 것)
 ├─ lib/hangul.ts       초성 검색
-├─ lib/components/     Dashboard, ChampionLists, Settings, ChampIcon
+├─ lib/components/     Dashboard, ChampionLists, Settings, ChampIcon, UpdateBar(창이 열릴 때 업데이트 확인·알림)
 └─ routes/+page.svelte 탭 셸, 전역 상태 보유, 공통 스타일
 ```
 
@@ -132,7 +135,9 @@ fixture: `src-tauri/tests/fixtures/flex_440_draft_swap.jsonl`(픽 순서 교환 
 - 버전은 `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` 세 곳을 함께 올린다.
 - 설치 프로그램 훅(`src-tauri/windows/hooks.nsh`)이 설치 끝에 "Windows 시작 시 자동 실행" 여부를 묻는다. 레지스트리 값 이름과 인자는 `autostart.rs`와 같아야 한다. 설정 탭의 같은 스위치로 나중에 바꿀 수 있다.
 - 실행 파일 이름은 `mainBinaryName`으로 `auto-lol.exe`에 고정했다(제품 이름은 "Auto LoL").
-- GitHub 릴리스: `gh release create v<버전> "<설치 파일>" --title ... --notes ...`
+- GitHub 릴리스: `gh release create v<버전> "<설치 파일>" "<latest.json>" --title ... --notes ...`
+- **자동 업데이트:** 앱은 최신 릴리스의 `latest.json`(`releases/latest/download/latest.json`)을 읽는다. 그래서 릴리스마다 `latest.json`을 꼭 올리고, 프리릴리스로 만들지 않는다. `bundle.createUpdaterArtifacts`가 켜져 있어 빌드할 때 서명 키가 없으면 빌드가 실패한다.
+- **서명 키:** 개인 키는 `%USERPROFILE%\.tauri\auto-lol.key`(비밀번호 없음), 공개 키는 `tauri.conf.json`의 `plugins.updater.pubkey`다. 개인 키는 저장소에 넣지 않는다. 잃어버리면 이미 설치된 앱이 새 버전의 서명을 확인하지 못해 자동 업데이트가 끊기므로 따로 백업한다. `TAURI_SIGNING_PRIVATE_KEY`에는 파일 경로가 아니라 키 내용을 넣는다.
 
 ### 릴리스 순서
 
@@ -140,9 +145,10 @@ fixture: `src-tauri/tests/fixtures/flex_440_draft_swap.jsonl`(픽 순서 교환 
 
 1. 버전을 올린다. `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` 세 곳을 같은 값으로 바꾼다. `Cargo.lock`은 `cargo check`로 갱신된다. 세 값이 같은지 `grep -n '"version"\|^version' package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml`로 확인한다. 설정 탭의 "정보" 카드는 `tauri.conf.json` 버전을 읽으므로 따로 고칠 것이 없다.
 2. 검사: `cd src-tauri && cargo fmt && cargo test`, `pnpm check`.
-3. 커밋하고 `main`에 푸시한다. 태그는 4~5단계에서 `gh release create`가 이 커밋에 붙인다.
-4. 실행 중인 앱을 끈다(`taskkill //F //IM auto-lol.exe`). 그다음 `pnpm tauri build`로 빌드한다. 게임 중이면 `pnpm tauri build -- -j 2`처럼 코어 수를 제한한다.
-5. `gh release create v<버전> "src-tauri/target/release/bundle/nsis/Auto LoL_<버전>_x64-setup.exe" --title "Auto LoL <버전>" --notes-file <노트>`로 만든다. 릴리스 노트는 한국어로 쓴다. 이전 릴리스(`gh release view v<이전 버전>`)와 같은 형식(설치, 바뀐 점, 알려진 사항)을 따른다. GitHub에서는 파일 이름의 공백이 `.`으로 바뀐다(`Auto.LoL_<버전>_x64-setup.exe`). 노트에 파일 이름을 적을 때는 이 이름을 쓴다.
+3. 커밋하고 `main`에 푸시한다. 태그는 6단계에서 `gh release create`가 이 커밋에 붙인다.
+4. 실행 중인 앱을 끈다(`taskkill //F //IM auto-lol.exe`). 그다음 서명 키를 넣고 빌드한다(Git Bash): `TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/auto-lol.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" pnpm tauri build`. 게임 중이면 끝에 `-- -j 2`를 붙여 코어 수를 제한한다. 설치 파일 옆에 서명(`.exe.sig`)이 생긴다.
+5. `python scripts/make_latest_json.py`로 `src-tauri/target/release/bundle/nsis/latest.json`을 만든다. 설치 파일 URL과 서명이 들어간다.
+6. `gh release create v<버전> "src-tauri/target/release/bundle/nsis/Auto LoL_<버전>_x64-setup.exe" "src-tauri/target/release/bundle/nsis/latest.json" --title "Auto LoL <버전>" --notes-file <노트>`로 만든다. 릴리스 노트는 한국어로 쓴다. 이전 릴리스(`gh release view v<이전 버전>`)와 같은 형식(설치, 바뀐 점, 알려진 사항)을 따른다. GitHub에서는 파일 이름의 공백이 `.`으로 바뀐다(`Auto.LoL_<버전>_x64-setup.exe`). 노트에 파일 이름을 적을 때는 이 이름을 쓴다.
 
 ## 파일 위치 (런타임)
 
@@ -153,6 +159,7 @@ fixture: `src-tauri/tests/fixtures/flex_440_draft_swap.jsonl`(픽 순서 교환 
 | 아이콘 캐시 | `%LOCALAPPDATA%\com.autolol.app\icons\` |
 | 로그 (일별, 7개 보관) | `%LOCALAPPDATA%\com.autolol.app\logs\auto-lol.log.*` |
 | 이벤트 기록 (디버그 빌드) | `%LOCALAPPDATA%\com.autolol.app\logs\events\*.jsonl` |
+| 업데이트 서명 개인 키 (개발 PC) | `%USERPROFILE%\.tauri\auto-lol.key` |
 
 ## 커밋 규칙
 

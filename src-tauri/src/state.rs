@@ -21,6 +21,7 @@ pub mod events {
     pub const LOG: &str = "log";
     pub const CONFIG: &str = "config";
     pub const CHAMPIONS: &str = "champions";
+    pub const UPDATE_PROGRESS: &str = "update-progress";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

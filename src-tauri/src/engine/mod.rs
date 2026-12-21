@@ -44,11 +44,6 @@ pub enum Timer {
     ChampSelect(u64),
 }
 
-/// 픽·밴 확정과 픽 의사 표시를 할 수 있게 된 뒤 기다리는 시간 (자동 수락과 같게)
-const CHAMP_SELECT_DELAY: Duration = ready_check::ACCEPT_DELAY;
-/// 픽 순서·라인이 바뀐 뒤, 또는 차례 중에 챔피언을 바꿔 선택한 뒤 확정까지 기다리는 시간
-const SWAP_DELAY: Duration = Duration::from_secs(1);
-
 pub struct Engine {
     state: Arc<AppState>,
     config: watch::Receiver<Arc<Config>>,
@@ -86,7 +81,7 @@ impl Engine {
             recorder,
             http: None,
             ready_check: ReadyCheck::default(),
-            champ_select: ChampSelect::new(CHAMP_SELECT_DELAY, SWAP_DELAY),
+            champ_select: ChampSelect::default(),
             lists: None,
             champions: HashMap::new(),
             last_cs_timer_phase: None,
@@ -250,10 +245,11 @@ impl Engine {
         let cfg = self.cfg();
         if let Trigger::Schedule { delay, generation } = self.ready_check.trigger(&cfg.auto_accept)
         {
-            self.state.log_info(format!(
-                "매칭 발견: {:.1}초 후 자동 수락",
-                delay.as_secs_f32()
-            ));
+            self.state.log_info(if delay.is_zero() {
+                "매칭 발견: 바로 자동 수락".to_string()
+            } else {
+                format!("매칭 발견: {}초 후 자동 수락", secs_label(delay))
+            });
             self.schedule(delay, Timer::Accept(generation));
         }
     }
@@ -441,6 +437,12 @@ impl Engine {
     }
 }
 
+/// 초 단위로 쓰되 끝의 0은 뺀다 (0.25, 1.5, 2).
+fn secs_label(d: Duration) -> String {
+    let s = format!("{:.2}", d.as_secs_f64());
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// pickable/bannable 응답을 ID 집합으로 바꾼다. `None`이면 제한 없음.
 ///
 /// 클라이언트가 밴 단계에서도 bannable을 `[-1]`로 돌려주는 경우가 있다(2026-12 실측).
@@ -459,6 +461,13 @@ fn parse_id_list(v: &Value) -> Option<HashSet<i32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secs_label_trims_zeros() {
+        assert_eq!(secs_label(Duration::from_millis(250)), "0.25");
+        assert_eq!(secs_label(Duration::from_millis(1500)), "1.5");
+        assert_eq!(secs_label(Duration::from_secs(2)), "2");
+    }
 
     #[test]
     fn id_list_without_positive_ids_means_no_restriction() {

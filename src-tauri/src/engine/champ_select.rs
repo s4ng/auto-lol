@@ -3,11 +3,11 @@
 //! 세션 이벤트마다 전체 상태를 다시 보고 실행할 [`Command`] 목록을 돌려준다.
 //! REST 호출은 엔진이 하므로 여기서는 I/O가 없고, 기록된 세션으로 재생 테스트할 수 있다.
 //!
-//! 픽·밴 확정과 픽 의사 표시는 할 수 있게 된 순간부터 `delay`만큼 기다렸다가 한다.
-//! 기다리는 동안은 [`Command::Recheck`]로 엔진에 다시 평가를 요청한다.
+//! 픽·밴 확정과 픽 의사 표시는 할 수 있게 된 순간부터 설정한 대기 시간(픽, 밴 따로)만큼
+//! 기다렸다가 한다. 기다리는 동안은 [`Command::Recheck`]로 엔진에 다시 평가를 요청한다.
 //!
 //! 픽 순서나 라인이 바뀌면(교환) 새 자리의 액션을 이어받아 바로 다시 고르고,
-//! 확정은 바뀐 때부터 `swap_delay` 뒤에 한다.
+//! 확정은 바뀐 때부터 다시 대기 시간 뒤에 한다.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -98,29 +98,16 @@ impl Seat {
     }
 }
 
-/// `Default`는 지연 없음(테스트용). 엔진은 [`ChampSelect::new`]로 지연을 준다.
 #[derive(Default)]
 pub struct ChampSelect {
     memos: HashMap<i64, Memo>,
     queue_noted: Option<i32>,
-    /// 동작할 수 있게 된 뒤 실제로 동작하기까지 기다리는 시간
-    delay: Duration,
-    /// 순서·라인이 바뀐 뒤 확정까지, 그리고 차례 중에 챔피언을 바꿔 선택한 뒤 확정까지 기다리는 시간
-    swap_delay: Duration,
     /// (액션, 단계)별로 동작해도 되는 시각
     due_at: HashMap<(i64, Stage), Instant>,
     seat: Option<Seat>,
 }
 
 impl ChampSelect {
-    pub fn new(delay: Duration, swap_delay: Duration) -> Self {
-        Self {
-            delay,
-            swap_delay,
-            ..Self::default()
-        }
-    }
-
     /// 챔프 선택이 끝났을 때(Delete, 단계 이탈).
     pub fn reset(&mut self) {
         self.memos.clear();
@@ -130,8 +117,14 @@ impl ChampSelect {
     }
 
     /// 지연이 지났는지 확인한다. 처음 보는 (액션, 단계)면 `delay` 뒤로 정하고 재평가를 요청한다.
-    fn due(&mut self, a: &Action, stage: Stage, now: Instant, out: &mut Vec<Command>) -> bool {
-        let delay = self.delay;
+    fn due(
+        &mut self,
+        a: &Action,
+        stage: Stage,
+        delay: Duration,
+        now: Instant,
+        out: &mut Vec<Command>,
+    ) -> bool {
         let at = *self.due_at.entry((a.id, stage)).or_insert_with(|| {
             if !delay.is_zero() {
                 out.push(Command::Recheck { after: delay });
@@ -154,9 +147,9 @@ impl ChampSelect {
     ///
     /// 새 액션에 이미 있는 챔피언(교환 전 내 선택이나 상대가 고르던 챔피언)은 사용자가
     /// 고른 것이 아니므로 직접 선택으로 보지 않는다. 교환 전에 직접 골랐다면 그 상태는 이어간다.
-    /// 다시 고르기는 바로 한다. 지금 내 차례면 확정은 `swap_delay` 뒤에 하고,
-    /// 아직 차례가 아니면 차례가 왔을 때 평소처럼 `delay`를 기다린다.
-    fn follow_seat(&mut self, s: &Session, now: Instant, out: &mut Vec<Command>) {
+    /// 다시 고르기는 바로 한다. 지금 내 차례면 확정은 바뀐 때부터 대기 시간 뒤에 하고,
+    /// 아직 차례가 아니면 차례가 왔을 때부터 대기 시간을 잰다.
+    fn follow_seat(&mut self, s: &Session, cfg: &Cfg, now: Instant, out: &mut Vec<Command>) {
         let seat = Seat::of(s);
         let Some(prev) = self.seat.replace(seat.clone()) else {
             return;
@@ -177,7 +170,6 @@ impl ChampSelect {
             "픽 순서가 바뀌었습니다".into()
         }));
 
-        let mut lock_scheduled = false;
         for a in s.my_open_actions() {
             let old = prev
                 .open
@@ -197,17 +189,14 @@ impl ChampSelect {
             self.memos.insert(a.id, m);
             self.due_at.insert((a.id, Stage::Hover), now);
             if a.is_in_progress && s.timer.phase == "BAN_PICK" {
-                self.due_at
-                    .insert((a.id, Stage::Lock), now + self.swap_delay);
-                lock_scheduled = true;
+                let delay = delay_of(cfg, a.kind);
+                self.due_at.insert((a.id, Stage::Lock), now + delay);
+                if !delay.is_zero() {
+                    out.push(Command::Recheck { after: delay });
+                }
             } else {
                 self.due_at.remove(&(a.id, Stage::Lock));
             }
-        }
-        if lock_scheduled && !self.swap_delay.is_zero() {
-            out.push(Command::Recheck {
-                after: self.swap_delay,
-            });
         }
     }
 
@@ -255,7 +244,7 @@ impl ChampSelect {
         if !Self::eligible(s, cfg) {
             return out;
         }
-        self.follow_seat(s, now, &mut out);
+        self.follow_seat(s, cfg, now, &mut out);
 
         let board = Board::from_session(s);
         let phase = s.timer.phase.as_str();
@@ -268,18 +257,18 @@ impl ChampSelect {
                 // 동시 밴 큐는 PLANNING에도 ban이 진행 중으로 나온다 → BAN_PICK에서만
                 (ActionKind::Ban, true, "BAN_PICK") if cfg.ban_enabled => {
                     let c = candidate::ban(s, &board, cfg, lists.bannable.as_ref());
-                    self.act(a, c, now, &mut out);
+                    self.act(a, c, cfg.ban_delay(), now, &mut out);
                 }
                 (ActionKind::Pick, false, "PLANNING")
                     if cfg.pick_enabled && cfg.hover_during_planning =>
                 {
                     if let Some(c) = candidate::pick(s, &board, cfg, lists.pickable.as_ref()) {
-                        self.hover(a, c, now, &mut out);
+                        self.hover(a, c, cfg.pick_delay(), now, &mut out);
                     }
                 }
                 (ActionKind::Pick, true, "BAN_PICK") if cfg.pick_enabled => {
                     let c = candidate::pick(s, &board, cfg, lists.pickable.as_ref());
-                    self.act(a, c, now, &mut out);
+                    self.act(a, c, cfg.pick_delay(), now, &mut out);
                 }
                 _ => {}
             }
@@ -309,24 +298,31 @@ impl ChampSelect {
         true
     }
 
-    /// 내 차례: 지연이 지나면 후보를 확정한다.
+    /// 내 차례: `delay`가 지나면 후보를 확정한다.
     ///
     /// 픽은 기다리는 동안 다른 챔피언이 선택돼 있으면(라인이 바뀌었거나 그 챔피언이 막힘)
-    /// 후보를 먼저 선택해 두고, 선택한 뒤 `swap_delay`가 지나야 확정한다.
-    fn act(&mut self, a: &Action, c: Option<i32>, now: Instant, out: &mut Vec<Command>) {
+    /// 후보를 먼저 선택해 두고, 선택한 뒤 `delay`가 지나야 확정한다.
+    fn act(
+        &mut self,
+        a: &Action,
+        c: Option<i32>,
+        delay: Duration,
+        now: Instant,
+        out: &mut Vec<Command>,
+    ) {
         let Some(c) = c else {
             return self.note_no_candidate(a, out);
         };
-        if self.due(a, Stage::Lock, now, out) {
+        if self.due(a, Stage::Lock, delay, now, out) {
             self.lock(a, c, out);
         } else if a.kind == ActionKind::Pick && self.select(a, c, out) {
-            self.defer((a.id, Stage::Lock), now + self.swap_delay, now, out);
+            self.defer((a.id, Stage::Lock), now + delay, now, out);
         }
     }
 
-    /// 준비 단계의 픽 의사 표시: 지연이 지나면 후보를 선택한다.
-    fn hover(&mut self, a: &Action, c: i32, now: Instant, out: &mut Vec<Command>) {
-        if self.selected(a, c) || !self.due(a, Stage::Hover, now, out) {
+    /// 준비 단계의 픽 의사 표시: `delay`가 지나면 후보를 선택한다.
+    fn hover(&mut self, a: &Action, c: i32, delay: Duration, now: Instant, out: &mut Vec<Command>) {
+        if self.selected(a, c) || !self.due(a, Stage::Hover, delay, now, out) {
             return;
         }
         self.select(a, c, out);
@@ -396,6 +392,14 @@ pub fn stage(s: &Session) -> ChampStage {
     }
 }
 
+/// 그 종류의 액션을 할 수 있게 된 뒤 기다리는 시간.
+fn delay_of(cfg: &Cfg, kind: ActionKind) -> Duration {
+    match kind {
+        ActionKind::Ban => cfg.ban_delay(),
+        _ => cfg.pick_delay(),
+    }
+}
+
 pub fn kind_label(k: ActionKind) -> &'static str {
     match k {
         ActionKind::Ban => "밴",
@@ -411,7 +415,6 @@ mod tests {
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/flex_440_draft_swap.jsonl");
     const DELAY: Duration = Duration::from_millis(1500);
-    const SWAP: Duration = Duration::from_secs(1);
 
     /// 기록된 자랭(440) 챔프 선택의 세션 시퀀스.
     /// 내 셀 7(탑) → 픽 순서 교환으로 셀 6. 밴은 5명 동시.
@@ -424,12 +427,23 @@ mod tests {
             .collect()
     }
 
+    /// 대기 시간 없이 바로 동작하는 설정.
     fn cfg() -> Cfg {
         let mut c = Cfg::default();
         c.pick_enabled = true;
         c.ban_enabled = true;
+        c.pick_delay_ms = 0;
+        c.ban_delay_ms = 0;
         c.picks.top = vec![68, 122];
         c.bans.default = vec![157, 238];
+        c
+    }
+
+    /// 픽·밴 모두 `DELAY`만큼 기다리는 설정.
+    fn delayed() -> Cfg {
+        let mut c = cfg();
+        c.pick_delay_ms = DELAY.as_millis() as u32;
+        c.ban_delay_ms = DELAY.as_millis() as u32;
         c
     }
 
@@ -636,9 +650,9 @@ mod tests {
     fn delay_holds_actions_until_elapsed() {
         let all = sessions();
         let s = all.iter().find(|s| s.timer.phase == "BAN_PICK").unwrap();
-        let d = Duration::from_millis(1500);
-        let mut cs = ChampSelect::new(d, SWAP);
-        let (c, lists) = (cfg(), Lists::default());
+        let d = DELAY;
+        let mut cs = ChampSelect::default();
+        let (c, lists) = (delayed(), Lists::default());
         let t0 = Instant::now();
         let is_lock = |c: &Command| matches!(c, Command::Lock { action_id: 7, .. });
 
@@ -662,16 +676,48 @@ mod tests {
             .find(|s| s.timer.phase == "BAN_PICK")
             .unwrap()
             .clone();
-        let d = Duration::from_millis(1500);
-        let mut cs = ChampSelect::new(d, SWAP);
+        let d = DELAY;
+        let mut cs = ChampSelect::default();
         let t0 = Instant::now();
-        cs.on_session(&s, &cfg(), &Lists::default(), t0);
+        cs.on_session(&s, &delayed(), &Lists::default(), t0);
         // 기다리는 사이 사용자가 직접 고름
         for a in s.actions.iter_mut().flatten().filter(|a| a.id == 7) {
             a.champion_id = 83;
         }
-        let cmds = cs.on_session(&s, &cfg(), &Lists::default(), t0 + d);
+        let cmds = cs.on_session(&s, &delayed(), &Lists::default(), t0 + d);
         assert!(!cmds.iter().any(|c| matches!(c, Command::Lock { .. })));
+    }
+
+    #[test]
+    fn pick_and_ban_use_own_delays() {
+        let all = sessions();
+        let mut c = cfg();
+        c.pick_delay_ms = DELAY.as_millis() as u32; // 밴은 0
+        let lists = Lists::default();
+        let mut cs = ChampSelect::default();
+        let t0 = Instant::now();
+        let is_hover = |c: &Command| matches!(c, Command::Hover { .. });
+
+        // 준비 단계 의사 표시는 픽 대기 시간을 기다린다
+        let planning = &all[1];
+        assert_eq!(planning.timer.phase, "PLANNING");
+        let cmds = cs.on_session(planning, &c, &lists, t0);
+        assert!(!cmds.iter().any(is_hover));
+        assert!(cmds.contains(&Command::Recheck { after: DELAY }));
+        assert!(
+            cs.on_session(planning, &c, &lists, t0 + DELAY)
+                .iter()
+                .any(is_hover)
+        );
+
+        // 밴은 대기 시간이 0이라 차례가 오자마자 확정한다
+        let ban = all.iter().find(|s| s.timer.phase == "BAN_PICK").unwrap();
+        let cmds = cs.on_session(ban, &c, &lists, t0 + DELAY);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, Command::Lock { action_id: 7, .. }))
+        );
+        assert!(!cmds.iter().any(|c| matches!(c, Command::Recheck { .. })));
     }
 
     #[test]
@@ -697,27 +743,32 @@ mod tests {
     }
 
     #[test]
-    fn order_swap_locks_after_swap_delay() {
+    fn order_swap_restarts_pick_delay() {
         let (before, mut after) = around_swap();
         // 교환 전 내 선택(68)이 새 액션으로 따라온 경우
         set_champ(&mut after, 12, 68);
-        let (c, lists) = (cfg(), Lists::default());
-        let mut cs = ChampSelect::new(DELAY, SWAP);
+        let (c, lists) = (delayed(), Lists::default());
+        let mut cs = ChampSelect::default();
         let t0 = Instant::now();
         cs.on_session(&before, &c, &lists, t0);
 
         let t1 = t0 + Duration::from_secs(5);
         let cmds = cs.on_session(&after, &c, &lists, t1);
         assert!(cmds.contains(&Command::Log("픽 순서가 바뀌었습니다".into())));
-        assert!(cmds.contains(&Command::Recheck { after: SWAP }));
+        assert!(cmds.contains(&Command::Recheck { after: DELAY }));
         assert!(!has_manual(&cmds));
         assert!(!has_lock(&cmds));
         // 이미 선택돼 있으니 다시 선택하지 않는다
         assert!(!cmds.iter().any(|c| matches!(c, Command::Hover { .. })));
 
-        assert!(!has_lock(&cs.on_session(&after, &c, &lists, t1 + SWAP / 2)));
+        assert!(!has_lock(&cs.on_session(
+            &after,
+            &c,
+            &lists,
+            t1 + DELAY / 2
+        )));
         assert_eq!(
-            cs.on_session(&after, &c, &lists, t1 + SWAP),
+            cs.on_session(&after, &c, &lists, t1 + DELAY),
             vec![Command::Lock {
                 action_id: 12,
                 kind: ActionKind::Pick,
@@ -731,8 +782,8 @@ mod tests {
         let (before, mut after) = around_swap();
         // 새 액션에 원래 그 자리 아군이 고르던 챔피언(1)이 남아 있는 경우
         set_champ(&mut after, 12, 1);
-        let (c, lists) = (cfg(), Lists::default());
-        let mut cs = ChampSelect::new(DELAY, SWAP);
+        let (c, lists) = (delayed(), Lists::default());
+        let mut cs = ChampSelect::default();
         let t0 = Instant::now();
         cs.on_session(&before, &c, &lists, t0);
 
@@ -750,25 +801,25 @@ mod tests {
             &after,
             &c,
             &lists,
-            t0 + SWAP / 2
+            t0 + DELAY / 2
         )));
-        assert!(has_lock(&cs.on_session(&after, &c, &lists, t0 + SWAP)));
+        assert!(has_lock(&cs.on_session(&after, &c, &lists, t0 + DELAY)));
     }
 
     #[test]
     fn lane_swap_selects_new_lane_champion_then_locks() {
         let (_, mut s) = around_swap();
-        let mut c = cfg();
+        let mut c = delayed();
         c.picks.jungle = vec![136];
         let lists = Lists::default();
-        let mut cs = ChampSelect::new(DELAY, SWAP);
+        let mut cs = ChampSelect::default();
 
         // 탑으로 차례를 맞아 68을 선택해 둔 상태
         let t0 = Instant::now();
         cs.on_session(&s, &c, &lists, t0);
         set_champ(&mut s, 12, 68);
 
-        // 기다리는 사이 정글로 바뀜 → 바로 정글 챔피언 선택, 확정은 1초 뒤
+        // 기다리는 사이 정글로 바뀜 → 바로 정글 챔피언 선택, 확정은 바뀐 때부터 대기 시간 뒤
         set_position(&mut s, "jungle");
         let t1 = t0 + Duration::from_millis(800);
         let cmds = cs.on_session(&s, &c, &lists, t1);
@@ -781,11 +832,11 @@ mod tests {
         assert!(!has_manual(&cmds));
         assert!(!has_lock(&cmds));
 
-        // 원래 확정 시각(t0 + 1.5초)이 와도 라인이 바뀐 뒤 1초가 안 됐으면 기다린다
+        // 원래 확정 시각(t0 + 대기 시간)이 와도 라인이 바뀐 뒤 대기 시간이 안 지났으면 기다린다
         set_champ(&mut s, 12, 136);
         assert!(!has_lock(&cs.on_session(&s, &c, &lists, t0 + DELAY)));
         assert_eq!(
-            cs.on_session(&s, &c, &lists, t1 + SWAP),
+            cs.on_session(&s, &c, &lists, t1 + DELAY),
             vec![Command::Lock {
                 action_id: 12,
                 kind: ActionKind::Pick,
@@ -797,9 +848,9 @@ mod tests {
     #[test]
     fn lane_swap_without_champions_stays_idle() {
         let (_, mut s) = around_swap();
-        let c = cfg(); // 정글·공통 픽 목록 없음
+        let c = delayed(); // 정글·공통 픽 목록 없음
         let lists = Lists::default();
-        let mut cs = ChampSelect::new(DELAY, SWAP);
+        let mut cs = ChampSelect::default();
         let t0 = Instant::now();
         cs.on_session(&s, &c, &lists, t0);
         set_champ(&mut s, 12, 68);
@@ -819,7 +870,7 @@ mod tests {
     }
 
     #[test]
-    fn swap_before_turn_keeps_normal_delay() {
+    fn swap_before_turn_waits_from_turn() {
         let all = sessions();
         let planning = all[1].clone();
         // 준비 단계에서 셀 6(정글)과 픽 순서를 바꿈: 나는 셀 6 탑, 내 픽은 아직 차례가 아닌 액션 12
@@ -834,8 +885,8 @@ mod tests {
         }
         let (_, turn) = around_swap();
 
-        let (c, lists) = (cfg(), Lists::default());
-        let mut cs = ChampSelect::new(DELAY, SWAP);
+        let (c, lists) = (delayed(), Lists::default());
+        let mut cs = ChampSelect::default();
         let t0 = Instant::now();
         cs.on_session(&planning, &c, &lists, t0);
         let cmds = cs.on_session(&swapped, &c, &lists, t0 + DELAY);
@@ -847,12 +898,17 @@ mod tests {
             champion_id: 68
         }));
 
-        // 한참 뒤 차례가 오면 바로 확정하지 않고 평소처럼 1.5초 기다린다
+        // 한참 뒤 차례가 오면 바로 확정하지 않고 차례가 온 때부터 대기 시간을 기다린다
         let t_turn = t0 + Duration::from_secs(30);
         let mut turn = turn;
         set_champ(&mut turn, 12, 68);
         assert!(!has_lock(&cs.on_session(&turn, &c, &lists, t_turn)));
-        assert!(!has_lock(&cs.on_session(&turn, &c, &lists, t_turn + SWAP)));
+        assert!(!has_lock(&cs.on_session(
+            &turn,
+            &c,
+            &lists,
+            t_turn + DELAY / 2
+        )));
         assert!(has_lock(&cs.on_session(&turn, &c, &lists, t_turn + DELAY)));
     }
 
@@ -866,11 +922,11 @@ mod tests {
         let (_, mut after) = around_swap();
         set_champ(&mut after, 12, 1);
 
-        let (c, lists) = (cfg(), Lists::default());
-        let mut cs = ChampSelect::new(DELAY, SWAP);
+        let (c, lists) = (delayed(), Lists::default());
+        let mut cs = ChampSelect::default();
         let t0 = Instant::now();
         assert!(has_manual(&cs.on_session(&planning, &c, &lists, t0)));
-        for t in [t0, t0 + SWAP, t0 + Duration::from_secs(5)] {
+        for t in [t0, t0 + DELAY, t0 + Duration::from_secs(5)] {
             let cmds = cs.on_session(&after, &c, &lists, t);
             assert!(!has_lock(&cmds));
             assert!(!cmds.iter().any(|c| matches!(c, Command::Hover { .. })));

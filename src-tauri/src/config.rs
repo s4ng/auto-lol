@@ -6,12 +6,17 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::sync::watch;
 
 pub const CONFIG_VERSION: u32 = 2;
+/// 자동 수락·픽·밴 대기 시간 기본값(밀리초)
+pub const DEFAULT_DELAY_MS: u32 = 250;
+/// 대기 시간 상한(밀리초)
+pub const MAX_DELAY_MS: u32 = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -26,6 +31,15 @@ pub struct Config {
 #[serde(rename_all = "camelCase", default)]
 pub struct AutoAccept {
     pub enabled: bool,
+    /// 매칭이 잡힌 뒤 수락하기까지 기다리는 시간(밀리초)
+    #[serde(deserialize_with = "delay_ms_or_default")]
+    pub delay_ms: u32,
+}
+
+impl AutoAccept {
+    pub fn delay(&self) -> Duration {
+        Duration::from_millis(self.delay_ms.into())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +49,10 @@ pub struct ChampSelect {
     pub ban_enabled: bool,
     pub queues: Vec<i32>,
     pub hover_during_planning: bool,
+    /// 픽할 수 있게 된 뒤(차례, 준비 단계 의사 표시, 순서·라인 교환) 기다리는 시간(밀리초)
+    pub pick_delay_ms: u32,
+    /// 밴 차례가 온 뒤 확정하기까지 기다리는 시간(밀리초)
+    pub ban_delay_ms: u32,
     pub picks: PerPosition,
     pub bans: PerPosition,
     /// 버전 1의 `enabled`(픽/밴 공통). 읽을 때만 쓰고 `normalized`에서 두 값으로 옮긴다.
@@ -47,6 +65,21 @@ impl ChampSelect {
     pub fn any_enabled(&self) -> bool {
         self.pick_enabled || self.ban_enabled
     }
+
+    pub fn pick_delay(&self) -> Duration {
+        Duration::from_millis(self.pick_delay_ms.into())
+    }
+
+    pub fn ban_delay(&self) -> Duration {
+        Duration::from_millis(self.ban_delay_ms.into())
+    }
+}
+
+/// 버전 1의 `autoAccept.delayMs`는 `[최소, 최대]` 배열이었다. 숫자가 아니면 기본값을 쓴다.
+fn delay_ms_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_u64()
+        .map_or(DEFAULT_DELAY_MS, |n| n.min(MAX_DELAY_MS.into()) as u32))
 }
 
 /// 포지션별 챔피언 ID 우선순위 목록.
@@ -82,7 +115,10 @@ impl Default for Config {
 
 impl Default for AutoAccept {
     fn default() -> Self {
-        Self { enabled: true }
+        Self {
+            enabled: true,
+            delay_ms: DEFAULT_DELAY_MS,
+        }
     }
 }
 
@@ -95,6 +131,8 @@ impl Default for ChampSelect {
             // 일반(드래프트), 솔랭, 일반(블라인드), 자랭, 빠른 대전
             queues: vec![400, 420, 430, 440, 490],
             hover_during_planning: true,
+            pick_delay_ms: DEFAULT_DELAY_MS,
+            ban_delay_ms: DEFAULT_DELAY_MS,
             picks: PerPosition::default(),
             bans: PerPosition::default(),
             legacy_enabled: None,
@@ -120,6 +158,13 @@ impl Config {
             self.champ_select.ban_enabled = on;
         }
         self.app.lightweight_after_sec = self.app.lightweight_after_sec.max(-1);
+        for ms in [
+            &mut self.auto_accept.delay_ms,
+            &mut self.champ_select.pick_delay_ms,
+            &mut self.champ_select.ban_delay_ms,
+        ] {
+            *ms = (*ms).min(MAX_DELAY_MS);
+        }
         self
     }
 }
@@ -199,6 +244,9 @@ mod tests {
         assert!(!c.auto_accept.enabled);
         assert!(!c.champ_select.pick_enabled);
         assert_eq!(c.app.lightweight_after_sec, 300);
+        assert_eq!(c.auto_accept.delay_ms, DEFAULT_DELAY_MS);
+        assert_eq!(c.champ_select.pick_delay_ms, DEFAULT_DELAY_MS);
+        assert_eq!(c.champ_select.ban_delay_ms, DEFAULT_DELAY_MS);
     }
 
     #[test]
@@ -210,14 +258,20 @@ mod tests {
         assert_eq!(c.version, CONFIG_VERSION);
         let json = serde_json::to_value(&c).unwrap();
         assert!(json["champSelect"].get("enabled").is_none());
-        assert!(json["autoAccept"].get("delayMs").is_none());
+        // 버전 1의 범위 배열은 버리고 기본값을 쓴다
+        assert_eq!(c.auto_accept.delay_ms, DEFAULT_DELAY_MS);
+        assert_eq!(json["autoAccept"]["delayMs"], DEFAULT_DELAY_MS);
     }
 
     #[test]
     fn normalizes_ranges() {
         let mut c = Config::default();
         c.app.lightweight_after_sec = -50;
-        assert_eq!(c.normalized().app.lightweight_after_sec, -1);
+        c.champ_select.pick_delay_ms = 60_000;
+        let c = c.normalized();
+        assert_eq!(c.app.lightweight_after_sec, -1);
+        assert_eq!(c.champ_select.pick_delay_ms, MAX_DELAY_MS);
+        assert_eq!(c.champ_select.ban_delay_ms, DEFAULT_DELAY_MS);
     }
 
     #[test]
@@ -225,5 +279,8 @@ mod tests {
         let json = serde_json::to_value(Config::default()).unwrap();
         assert!(json["champSelect"]["pickEnabled"] == false);
         assert!(json["app"]["lightweightAfterSec"] == 300);
+        assert!(json["autoAccept"]["delayMs"] == 250);
+        assert!(json["champSelect"]["pickDelayMs"] == 250);
+        assert!(json["champSelect"]["banDelayMs"] == 250);
     }
 }

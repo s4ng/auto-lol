@@ -9,6 +9,7 @@ mod recorder;
 mod settings;
 mod state;
 mod tray;
+mod updater;
 mod window;
 
 use std::sync::Arc;
@@ -28,6 +29,8 @@ pub fn run() {
             window::show_main(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_snapshot,
             commands::get_champions,
@@ -36,6 +39,8 @@ pub fn run() {
             commands::set_toggle,
             commands::get_autostart,
             commands::set_autostart,
+            updater::check_update,
+            updater::install_update,
         ])
         .register_asynchronous_uri_scheme_protocol(champions::ASSET_SCHEME, champions::handle_asset)
         .on_window_event(|window, event| {
